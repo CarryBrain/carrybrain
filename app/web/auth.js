@@ -267,8 +267,8 @@ const card = (...children) => h('div', { class: 'auth-card' }, ...children);
 
 function terms() {
   return h('p', { class: 'auth-terms' }, 'By continuing you agree to the ',
-    h('a', { href: 'https://carrybrain.com/terms' }, 'Terms'), ' and ',
-    h('a', { href: 'https://carrybrain.com/privacy' }, 'Privacy'), '.');
+    h('a', { href: 'https://carrybrain.com/terms.html' }, 'Terms'), ' and ',
+    h('a', { href: 'https://carrybrain.com/privacy.html' }, 'Privacy'), '.');
 }
 
 function oauthRow(ps) {
