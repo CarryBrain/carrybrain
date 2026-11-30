@@ -1,14 +1,19 @@
-// @carrybrain/cli: the client half of the carrybrain command (login, sync, import-skills). No server code, no database.
+// @carrybrain/cli: the client half of the carrybrain command (login, sync, import-skills, install, scan). No server code, no database.
 // The sync logic is app/src/sync.ts itself, bundled in by build.mjs, so the server's own CLI and this
-// package can't drift apart. Keep the login/sync branches here in step with app/src/cli.ts.
+// package can't drift apart. Keep the sync branches here in step with app/src/cli.ts; login is shared (app/src/login.ts via clientcli.ts).
 
-import { baseUrl, fetchBrief, resolveSettings, runImportSkills, runSync, watchSync, writeLogin } from '../../../app/src/sync.js';
+import { CLIENT_HELP, runClientCommand } from '../../../app/src/clientcli.js';
+import { resolveSettings, runImportSkills, runSync, watchSync } from '../../../app/src/sync.js';
 
 declare const __CLI_VERSION__: string;
 
-const HELP = `carrybrain ${__CLI_VERSION__}: keep AGENTS.md and CLAUDE.md in sync with your CarryBrain.
+const HELP = `carrybrain ${__CLI_VERSION__}: one brain, every agent you connect shares it.
 
-  carrybrain login --url URL --token T  Check the token and save it in ~/.config/carrybrain/config.json (chmod 600)
+  Start here: carrybrain login, then carrybrain install.
+
+${CLIENT_HELP}
+
+  File sync:
   carrybrain sync                       Write the brief into AGENTS.md and CLAUDE.md, between the
                                         <!-- carrybrain:start --> / <!-- carrybrain:end --> markers
   carrybrain sync --watch [--interval S] Keep the block current (polls every 30s, rewrites on change)
@@ -25,8 +30,7 @@ const HELP = `carrybrain ${__CLI_VERSION__}: keep AGENTS.md and CLAUDE.md in syn
                                         ran this). To import without the wait, use More → Import in the web UI.
                                         Same --url / --token as sync.
 
-  URL is your CarryBrain address, e.g. https://app.carrybrain.com or http://localhost:7300.
-  Get an agent token in the CarryBrain web UI when you add an agent.`;
+  URL is your CarryBrain address, e.g. https://app.carrybrain.com or http://localhost:7411.`;
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(`--${name}`);
@@ -45,17 +49,9 @@ async function main(argv: string[]) {
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') return console.log(HELP);
   if (cmd === 'version' || cmd === '--version' || cmd === '-v') return console.log(__CLI_VERSION__);
 
-  if (cmd === 'login') {
-    const url = flag(args, 'url') ?? process.env.CARRYBRAIN_URL;
-    const token = flag(args, 'token') ?? process.env.CARRYBRAIN_TOKEN;
-    if (!url || !token) { console.error('Usage: carrybrain login --url <server address> --token <agent token>'); process.exitCode = 1; return; }
-    try {
-      const brief = await fetchBrief({ url: baseUrl(url), token, topics: [] });
-      const path = writeLogin(url, token);
-      console.log(`Signed in to ${baseUrl(url)} as agent "${brief?.agent?.name ?? '?'}" (${brief?.agent?.scope ?? '?'}). Token saved in ${path} (chmod 600).`);
-    } catch (e) { fail(e); }
-    return;
-  }
+  // install, uninstall, status, brief --hook, scan (spec 6.21, 6.22): shared with the server's CLI (app/src/clientcli.ts).
+  const client = await runClientCommand(cmd, args);
+  if (client !== null) { process.exitCode = client; return; }
 
   if (cmd === 'sync') {
     try {

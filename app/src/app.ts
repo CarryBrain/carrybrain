@@ -11,6 +11,9 @@ import type { Mode } from './config.js';
 import { buildMcpServer } from './mcp.js';
 import { buildSnippets, HOUSE_RULE, snippetClientFor } from './snippets.js';
 import type { RestoreService } from './restore.js';
+import { READ_PROMPT } from './briefclose.js';
+import { DeviceFlow, cleanLabel, isDevicePath } from './device.js';
+import { DRAFT_MAX_BYTES, capBrief, cleanHookClient, createDraft, deleteDraft, getDraft, hookReads, recordHookRead } from './importdrafts.js';
 
 export const MAX_BODY = 1_000_000;
 /** /mcp: a JSON-RPC batch of more than this many messages is refused (each message costs the brain a request). */
@@ -18,11 +21,20 @@ export const MAX_MCP_BATCH = 10;
 /** /agent/brief: at most this many skill hashes in skills_have. */
 const MAX_SKILLS_HAVE = 500;
 
+/** A new agent. canMint: the carrybrain login key (device sign-in); parentId: a key that login key made (install). */
+export interface AgentInput { name: string; kind: AgentKind; scope?: Scope; canMint?: boolean; parentId?: number }
+
+/** At most this many live keys made by one login key (carrybrain install makes one per agent). */
+export const MAX_KEYS_PER_LOGIN = 20;
+
 /** What the handler needs from the tenant layer. Node: Tenancy (index.sqlite + one file per user). Workers: one DO. */
 export interface TenancyLike {
   openBrain(userId: string): Brain;
-  createAgent(userId: string, input: { name: string; kind: AgentKind; scope?: Scope }): { agent: AgentRow; token: string };
-  /** Writes the revocation's security tombstone first (src/restore.ts); fails, changing nothing, if that fails. */
+  createAgent(userId: string, input: AgentInput): { agent: AgentRow; token: string };
+  /**
+   * Writes the revocation's security tombstone first (src/restore.ts); fails, changing nothing, if that fails. A
+   * carrybrain login key's children (parent_id) are revoked with it, each with its own tombstone.
+   */
   revokeAgent(userId: string, agentId: number): AgentRow | Promise<AgentRow>;
   /** Rename or scope change. A scope change writes its security tombstone first, like revokeAgent. */
   updateAgent(userId: string, agentId: number, patch: { name?: string; scope?: Scope }): AgentRow | Promise<AgentRow>;
@@ -58,6 +70,12 @@ export interface AppDeps {
   uiAuth?: UiAuth;
   /** "Restore a day" (src/restore.ts). Node: NodeBackups (src/backup.ts). Workers: PitrRestore (worker/restore.ts). Unset: 501. */
   restore?: RestoreService;
+  /**
+   * The CLI's device sign-in (src/device.ts, spec 6.19). Self-host: the whole flow runs here (its store next to the
+   * single brain, minting into it). Hosted: only the browser side (/api/device/*); the front answers /agent/device/*.
+   * Unset: those routes are 404.
+   */
+  device?: DeviceFlow;
 }
 
 export type Scheme = 'http' | 'https';
@@ -123,11 +141,16 @@ export function json(status: number, body: unknown, headers: Record<string, stri
   });
 }
 
-/** Reads a JSON body, at most MAX_BODY bytes. An empty body is {}. */
-export async function readJson(req: Request): Promise<any> {
-  if (!req.body) return {};
+/** Reads a JSON body, at most max bytes (MAX_BODY; scan drafts allow more). An empty body is {}. */
+export async function readJson(req: Request, max = MAX_BODY): Promise<any> {
+  return (await readJsonSized(req, max)).body;
+}
+
+/** readJson, plus the body's size in bytes. */
+export async function readJsonSized(req: Request, max = MAX_BODY): Promise<{ body: any; bytes: number }> {
+  if (!req.body) return { body: {}, bytes: 0 };
   const declared = Number(req.headers.get('content-length') ?? 0);
-  if (declared > MAX_BODY) throw new HttpError(413, 'Body too large');
+  if (declared > max) throw new HttpError(413, 'Body too large');
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -135,16 +158,19 @@ export async function readJson(req: Request): Promise<any> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY) { void reader.cancel(); throw new HttpError(413, 'Body too large'); }
+    if (size > max) { void reader.cancel(); throw new HttpError(413, 'Body too large'); }
     chunks.push(value);
   }
   const buf = new Uint8Array(size);
   let off = 0;
   for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
   const raw = new TextDecoder().decode(buf);
-  if (!raw) return {};
-  try { return JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid JSON'); }
+  if (!raw) return { body: {}, bytes: 0 };
+  try { return { body: JSON.parse(raw), bytes: size }; } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
+
+/** POST /agent/import-drafts may carry a scan of up to DRAFT_MAX_BYTES; every other route MAX_BODY. */
+const bodyLimit = (pathname: string) => (pathname === '/agent/import-drafts' ? DRAFT_MAX_BYTES : MAX_BODY);
 
 /** True when the Content-Type's media type (before any parameters) is exactly application/json. */
 export function isJsonContentType(header: string | null | undefined): boolean {
@@ -224,8 +250,13 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
 
   async function route(req: Request, url: URL, info: RequestInfo): Promise<Response> {
     try {
-      if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY) throw new HttpError(413, 'Body too large');
+      if (Number(req.headers.get('content-length') ?? 0) > bodyLimit(url.pathname)) throw new HttpError(413, 'Body too large');
       if (url.pathname === '/mcp' || url.pathname.startsWith('/agent/')) guardAgentOrigin(req);
+      // The CLI's device sign-in: no token yet (spec 6.19).
+      if (isDevicePath(url.pathname)) {
+        const r = deps.device ? await deps.device.handleAgent(req, url.pathname, info.clientIp, (q, max) => readJson(q, max)) : null;
+        return r ?? json(404, { error: 'Not found' });
+      }
       if (url.pathname === '/mcp') return await handleMcp(req, url);
       if (url.pathname === '/healthz') return json(200, { ok: true, mode: cfg.mode });
       if (url.pathname.startsWith('/api/')) return await handleApi(req, url, info);
@@ -275,8 +306,10 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
   /**
    * Small REST surface for agent tokens (used by `carrybrain sync`). Same bearer token as /mcp.
    *   GET  /agent/brief?topic=a&project=p  facts (and the project's open handoff) for AGENTS.md / CLAUDE.md, with an ETag
-   *   POST /agent/pull {items:[...]}       lines typed into the synced block: save_many through the configured judge, stored as source_kind agent (via file_sync)
+   *   POST /agent/pull {items:[...]}       lines typed into the synced block: saved like save with items, through the configured judge, stored as source_kind agent (via file_sync)
    *   POST /agent/skills {items:[...]}     carrybrain import-skills: SKILL.md files, through the skill checks, always held (via file_import)
+   *   GET  /agent/brief?format=text&project=p[&via=hook&client=c]  carrybrain brief --hook: the get_brief text (spec 6.21)
+   *   POST /agent/import-drafts {files:[...]}  carrybrain scan: a draft for the owner's preview, never facts (spec 6.22)
    */
   async function handleAgentApi(req: Request, url: URL): Promise<Response> {
     const who = tenancy.authenticate(bearer(req, url));
@@ -287,6 +320,23 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
     if (!brain.allowRequest(agent.id)) {
       const wait = brain.retryAfter(agent.id);
       throw new HttpError(429, `Too many requests from this agent. Try again in ${wait} seconds.`, { 'Retry-After': String(wait) });
+    }
+    if (path === '/brief' && method === 'GET' && url.searchParams.get('format') === 'text') {
+      // The session-start hook (spec 6.21): the same text and side effects as MCP get_brief (the project's handoff is
+      // shown and marked picked up, the one-time first-connection request), capped under the hooks' 10,000 limit.
+      const project = url.searchParams.get('project')?.trim() || undefined;
+      const text = capBrief(brain.brief(agent, undefined, project).text);
+      if (url.searchParams.get('via') === 'hook') recordHookRead(brain, agent, cleanHookClient(url.searchParams.get('client')));
+      return new Response(text, { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+    if (path === '/import-drafts' && method === 'POST') {
+      // carrybrain scan (spec 6.22). Stored apart from facts; the owner opens it, previews it and saves it through
+      // the normal import. Read-only tokens are refused (403), and so is anything over the limits.
+      if (!isJsonContentType(req.headers.get('content-type'))) throw new HttpError(415, 'Send JSON (Content-Type: application/json).');
+      brain.requireWrite(agent);
+      const { body, bytes } = await readJsonSized(req, DRAFT_MAX_BYTES);
+      const d = createDraft(brain, agent, body, bytes);
+      return json(201, { ...d, url: `${cfg.publicUrl.replace(/\/+$/, '')}/#/more/import/scan/${d.id}` });
     }
     if (path === '/brief' && method === 'GET') {
       const topics = url.searchParams.getAll('topic').flatMap((t) => t.split(',')).map((t) => t.trim()).filter(Boolean);
@@ -325,6 +375,46 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
       if (!Array.isArray(body.items)) throw new HttpError(400, 'items must be an array.');
       const items = body.items.map((i: any) => ({ name: String(i?.name ?? ''), description: String(i?.description ?? ''), body: String(i?.body ?? '') }));
       return json(200, { results: await brain.skills.saveMany(agent, items, { via: 'file_import' }) });
+    }
+    if (path === '/agents' && method === 'GET') {
+      // carrybrain install: which of the keys this login made are still live (so a revoked one is made again), without
+      // touching those keys (a check with each key would look like that agent reading the brain).
+      if (!agent.can_mint || agent.parent_id) throw new HttpError(403, "This key can't add agents.", {}, 'not_mint');
+      return json(200, { agents: brain.childAgents(agent.id).map((c) => ({ id: c.id, name: c.name, kind: c.kind, scope: c.scope })) });
+    }
+    if (path === '/agents' && method === 'POST') {
+      // carrybrain install: one key per agent, made with the login key (can_mint, from the device sign-in only), so
+      // each agent shows on the Connect page and can be revoked on its own. The new key can do no more than the login
+      // key (a read-only login makes read-only keys), can't make keys itself, and is revoked with the login key.
+      if (!isJsonContentType(req.headers.get('content-type'))) throw new HttpError(415, 'Send JSON (Content-Type: application/json).');
+      if (!agent.can_mint || agent.parent_id) {
+        throw new HttpError(403, "This key can't add agents. Run carrybrain login (it opens a link to approve) to give each agent its own key.", {}, 'not_mint');
+      }
+      const body = await readJson(req);
+      const kind = (AGENT_KINDS as readonly string[]).includes(body.kind) ? body.kind as AgentKind : 'other';
+      const scope: Scope = body.scope === undefined ? agent.scope : body.scope;
+      if (scope !== 'read' && scope !== 'write') throw new HttpError(400, 'scope must be read or write');
+      if (scope === 'write' && agent.scope !== 'write') throw new HttpError(403, 'This login is read-only, so it can only add read-only agents.', {}, 'read_only');
+      if (brain.childAgents(agent.id).length >= MAX_KEYS_PER_LOGIN) {
+        throw new HttpError(403, `This login already made ${MAX_KEYS_PER_LOGIN} agent keys. Revoke some on the Connect page first.`, {}, 'limit_agents');
+      }
+      const name = cleanLabel(body.name, 80) || kind; // shown on the Connect page: one printable line
+      const made = tenancy.createAgent(who.userId, { name, kind, scope, parentId: agent.id });
+      return json(201, { token: made.token, agent: brain.publicAgent(made.agent) });
+    }
+    if (path === '/agents/self' && method === 'DELETE') {
+      // carrybrain login on a computer that was signed in before: the old login key revokes itself and the keys it made.
+      if (!agent.can_mint || agent.parent_id) throw new HttpError(403, "Only a carrybrain login key can revoke itself here.", {}, 'not_mint');
+      const children = brain.childAgents(agent.id).length;
+      const revoked = await tenancy.revokeAgent(who.userId, agent.id); // the tenant layer revokes its children too
+      return json(200, { agent: brain.publicAgent(revoked), revoked_keys: children });
+    }
+    const child = path.match(/^\/agents\/(\d+)$/);
+    if (child && method === 'DELETE') {
+      // carrybrain uninstall: the login key revokes a key it made (and only those).
+      const target = brain.getAgent(Number(child[1]));
+      if (!target || target.parent_id !== agent.id) throw new HttpError(404, 'Agent not found');
+      return json(200, { agent: brain.publicAgent(await tenancy.revokeAgent(who.userId, target.id)) });
     }
     throw new HttpError(404, `No route: ${method} /agent${path}`);
   }
@@ -365,17 +455,24 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
 
     const userId = auth.getSessionUser(req);
     if (!userId) throw new HttpError(401, 'Sign in first.');
-    const res = await handleSignedIn(req, url, path, method, userId);
+    const res = await handleSignedIn(req, url, path, method, userId, info);
     const renewed = auth.renewCookie(req); // sliding expiry
     if (renewed) res.headers.append('Set-Cookie', renewed);
     return res;
   }
 
-  async function handleSignedIn(req: Request, url: URL, path: string, method: string, userId: string): Promise<Response> {
+  async function handleSignedIn(req: Request, url: URL, path: string, method: string, userId: string, info: RequestInfo): Promise<Response> {
     const brain = tenancy.openBrain(userId);
     const body = method === 'GET' || method === 'DELETE' ? {} : await readJson(req);
     const id = (m: RegExpMatchArray) => Number(m[1]);
     let m: RegExpMatchArray | null;
+
+    // "Connect this computer as an agent?" (the CLI's device sign-in, spec 6.19). The code is bound to this brain here.
+    if (path.startsWith('/device/')) {
+      const r = deps.device ? await deps.device.handleApi(path, method, body, userId, info.clientIp, () => brain.checkAgentRoom()) : null;
+      if (r) return r;
+      throw new HttpError(404, `No route: ${method} /api${path}`);
+    }
 
     // Brain
     if (path === '/brain' && method === 'GET') {
@@ -400,7 +497,11 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
 
     // Agents
     if (path === '/agents' && method === 'GET') {
-      return json(200, { agents: brain.listAgents({ todaySince: url.searchParams.get('today_since') ?? undefined }), mcp_url: mcpUrl(cfg) });
+      return json(200, {
+        agents: brain.listAgents({ todaySince: url.searchParams.get('today_since') ?? undefined }), mcp_url: mcpUrl(cfg),
+        // Spec 6.21: which clients read the brief through a session-start hook ("Reads every session").
+        hooks: hookReads(brain), public_url: cfg.publicUrl.replace(/\/+$/, ''), read_prompt: READ_PROMPT, house_rule: HOUSE_RULE,
+      });
     }
 
     // Handoffs (the In progress card)
@@ -414,6 +515,7 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
     }
     if ((m = path.match(/^\/agents\/(\d+)$/))) {
       if (method === 'PATCH') return json(200, { agent: brain.publicAgent(await tenancy.updateAgent(userId, id(m), pick(body, ['name', 'scope']))) });
+      // A carrybrain login key takes the keys it made for each agent with it (in the tenant layer, on every path).
       if (method === 'DELETE') return json(200, { agent: brain.publicAgent(await tenancy.revokeAgent(userId, id(m))) });
     }
 
@@ -441,6 +543,11 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
     // event, so one Undo takes the whole import back.
     if (path === '/import/preview' && method === 'POST') return json(200, await brain.importPreview(body));
     if (path === '/import' && method === 'POST') return json(200, await brain.importApply(body));
+    // Scan drafts (spec 6.22): what carrybrain scan found, opened and then removed by the owner.
+    if ((m = path.match(/^\/import-drafts\/([^/]+)$/))) {
+      if (method === 'GET') return json(200, getDraft(brain, m[1]));
+      if (method === 'DELETE') return json(200, deleteDraft(brain, m[1]));
+    }
 
     // Restore a day (spec 10, 11; src/restore.ts). Owner session only, never an agent token.
     if (path === '/restore-points' && method === 'GET') return json(200, await mustRestore().listRestorePoints(userId));

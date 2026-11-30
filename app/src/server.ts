@@ -14,6 +14,8 @@ import { NodeBackups } from './backup.js';
 import { createNodeHosted, type NodeHostedOptions } from './hosted/node.js';
 import { turnstileFromEnv } from './hosted/accounts.js';
 import { turnstileCsp } from './hosted/front.js';
+import { DeviceFlow, tenancyMint } from './device.js';
+import { asyncSql } from './sql.js';
 
 export { isJsonContentType, isLoopbackHostHeader, API_HEADER } from './app.js';
 
@@ -64,7 +66,11 @@ export function createApp(cfg: Config, tenancy: Tenancy, opts: AppOptions = {}):
     ? createNodeHosted(tenancy, { ...opts.hosted, publicUrl: cfg.publicUrl, cliCommand: NODE_CLI_COMMAND, restore: backups }).handler
     : createHandler(
       { mode: cfg.mode, publicUrl: cfg.publicUrl, adminPassword: cfg.adminPassword, loopback },
-      { tenancy, sessionSecret: sessionSecret(tenancy), sessions: sessionStore(tenancy), cliCommand: NODE_CLI_COMMAND, restore: backups },
+      {
+        tenancy, sessionSecret: sessionSecret(tenancy), sessions: sessionStore(tenancy), cliCommand: NODE_CLI_COMMAND, restore: backups,
+        // The CLI's device sign-in: codes in index.sqlite (never in the brain file), agents made in the brain "me".
+        device: new DeviceFlow(asyncSql(tenancy.index), { key: sessionSecret(tenancy), publicUrl: cfg.publicUrl, mint: tenancyMint(tenancy) }),
+      },
     );
 
   // Hosted with Turnstile on: the CSP lets sign-up load it (static files included).

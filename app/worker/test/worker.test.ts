@@ -343,7 +343,7 @@ describe('skills and routines in the Durable Object', () => {
     const g = (await api(cookie, 'POST', '/agents', { name: 'Grok Bot 2', kind: 'grok_bot' })).body;
     const o = (await api(cookie, 'POST', '/agents', { name: 'OpenBot 2', kind: 'openbot' })).body;
     const G = await mcp(g.token);
-    const r = await call(G, 'save_routine', { name: 'Morning inbox summary', schedule: 'Every weekday 8:30', cron: '30 8 * * 1-5' });
+    const r = await call(G, 'save_skill', { routine: { name: 'Morning inbox summary', schedule: 'Every weekday 8:30', cron: '30 8 * * 1-5' } });
     expect(r.status).toBe('held');
     await api(cookie, 'POST', `/routines/${r.id}`, { action: 'approve' });
     const moved = await api(cookie, 'POST', '/routines/move', { ids: [r.id], agent_id: o.agent.id });
@@ -351,10 +351,10 @@ describe('skills and routines in the Durable Object', () => {
 
     const O = await mcp(o.token);
     expect(await brief(O)).toContain('Set up this routine: "Morning inbox summary", Every weekday 8:30 (cron 30 8 * * 1-5)');
-    expect(await call(O, 'routine_handoff_done', { routine_id: r.id })).toMatchObject({ status: 'done' });
+    expect(await call(O, 'handoff', { routine_id: r.id })).toMatchObject({ status: 'done' });
     await O.close();
     expect(await brief(G)).toContain('Stop running: "Morning inbox summary", Every weekday 8:30 (moved to OpenBot 2)');
-    expect((await call(G, 'list_routines', {})).stop_running[0]).toMatchObject({ id: r.id, why: 'moved to OpenBot 2' });
+    expect((await call(G, 'get_skill', {})).routines.stop_running[0]).toMatchObject({ id: r.id, why: 'moved to OpenBot 2' });
     await G.close();
     const list = (await api(cookie, 'GET', '/routines')).body.routines.find((x: any) => x.id === r.id);
     expect(list).toMatchObject({ owner: { name: 'OpenBot 2' }, moved_from: { name: 'Grok Bot 2' }, handoff_to: null });
@@ -364,7 +364,7 @@ describe('skills and routines in the Durable Object', () => {
     const cookie = await session();
     const w = (await api(cookie, 'POST', '/agents', { name: 'Codex W', kind: 'codex' })).body;
     const W = await mcp(w.token);
-    const [eur] = (await call(W, 'save_many', { items: [{ text: 'Invoices in CHF for Globex', topic: 'clients' }] })).results;
+    const [eur] = (await call(W, 'save', { items: [{ text: 'Invoices in CHF for Globex', topic: 'clients' }] })).results;
     await W.close();
     const stub = env.BRAIN.get(env.BRAIN.idFromName('me'));
     const counts = () => runInDurableObject(stub, (_obj, state) => {

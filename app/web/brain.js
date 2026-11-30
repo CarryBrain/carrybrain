@@ -130,7 +130,7 @@ function emptyState() {
     h('div', { class: 'empty-art', 'aria-hidden': 'true' }, hubArt()),
     h('h1', { class: 'empty-title' }, 'Your brain is empty'),
     h('p', { class: 'empty-lede' }, 'Connect an agent and it hands over what it already knows.'),
-    h('a', { class: 'btn btn-main', href: '#/connect/new' }, 'Connect your first agent'),
+    h('a', { class: 'btn btn-main', href: '#/connect' }, 'Connect your first agent'),
     h('ul', { class: 'works-with', 'aria-label': 'Works with' },
       marks.map((c) => h('li', {}, mark(c.kind, c.name, 'xs'), c.name))));
 }

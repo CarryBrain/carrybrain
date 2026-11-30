@@ -4,6 +4,38 @@
 export type MigrationSet = 'brain' | 'index' | 'durable_object' | 'restore_log' | 'accounts';
 export interface Migration { name: string; sql: string }
 
+/**
+ * Device sign-in for the CLI (spec 6.19, src/device.ts): codes waiting for the owner's approval and the attempt log of
+ * its rate limits. Kept outside every brain (a restore never rewinds it) and found without knowing the brain: in
+ * index.sqlite (Node self-host), the "me" object's storage (Workers self-host) and the user directory (hosted).
+ * Both codes are stored hashed. IF NOT EXISTS, and no triggers, so the async (D1) runner can split it.
+ */
+export const DEVICE_SQL = `
+CREATE TABLE IF NOT EXISTS device_codes (
+  device_hash  TEXT PRIMARY KEY,               -- sha256 of the device code (the CLI's secret, 256 bits)
+  user_hash    TEXT NOT NULL UNIQUE,           -- HMAC of the user code (the 8 letters the person types)
+  client_name  TEXT NOT NULL,                  -- "CLI on <hostname>", sent by the CLI
+  hostname     TEXT NOT NULL,
+  client_ip    TEXT NOT NULL,                  -- where the CLI asked from, shown on the approve page
+  created_at   INTEGER NOT NULL,               -- ms
+  expires_at   INTEGER NOT NULL,               -- ms, 10 minutes after created_at
+  interval_s   INTEGER NOT NULL,               -- polling interval; slow_down adds 5
+  last_poll_at INTEGER,
+  status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','denied')),
+  brain_id     TEXT,                           -- set only when approved: the approver's brain
+  agent_name   TEXT,
+  scope        TEXT CHECK (scope IS NULL OR scope IN ('read','write')),
+  decided_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS device_codes_expires ON device_codes(expires_at);
+CREATE TABLE IF NOT EXISTS device_attempts (
+  key TEXT NOT NULL,                           -- start-ip:, poll-ip:, look-brain:, look-ip:, approve-brain:
+  at  INTEGER NOT NULL                         -- ms
+);
+CREATE INDEX IF NOT EXISTS device_attempts_key ON device_attempts(key, at);
+`;
+const deviceMigration: Migration = { name: 'device_codes.sql', sql: DEVICE_SQL };
+
 const brain: Migration[] = [
   {
     name: '001_init.sql',
@@ -326,6 +358,45 @@ UPDATE agents SET
   last_read_at = (SELECT MAX(e.at) FROM events e WHERE e.agent_id = agents.id AND e.action IN ('read_brief','sync'));
 `,
   },
+  {
+    // Spec 6.21 and 6.22. Additive only: two new tables, nothing rebuilt.
+    //   agent_hooks    which client (claude-code, codex, cursor…) read the brief through its session-start hook
+    //                  (GET /agent/brief?format=text&via=hook), so the Connect page says "Reads every session" honestly.
+    //   import_drafts  what carrybrain scan found, waiting for the owner's preview (POST /agent/import-drafts). Never
+    //                  facts and never events: the owner saves it through the normal import, then it is deleted.
+    //                  Expired rows are pruned (src/importdrafts.ts). No version trigger: agents never read them.
+    name: '005_hooks_and_drafts.sql',
+    sql: `
+CREATE TABLE agent_hooks (
+  agent_id INTEGER NOT NULL REFERENCES agents(id),
+  client   TEXT NOT NULL,                      -- claude-code, codex, cursor, gemini, vscode
+  first_at TEXT NOT NULL,
+  last_at  TEXT NOT NULL,
+  PRIMARY KEY (agent_id, client)
+);
+CREATE TABLE import_drafts (
+  id         TEXT PRIMARY KEY,                 -- random, 24 hex characters
+  agent_id   INTEGER NOT NULL REFERENCES agents(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  items      INTEGER NOT NULL,                 -- facts + skills, for the limits
+  bytes      INTEGER NOT NULL,
+  body       TEXT NOT NULL                     -- JSON {source, files:[{label, agent, project, kind, items, skills}]}
+);
+CREATE INDEX import_drafts_expires ON import_drafts(expires_at);
+`,
+  },
+  {
+    // Per-agent keys from the CLI (spec 6.21): the key carrybrain login gets through the device sign-in may make one
+    // key per agent that carrybrain install connects (can_mint), and those keys point back at it (parent_id), so
+    // revoking the login key revokes them too. Keys made on the Connect page never can. Additive only.
+    name: '006_agent_mint.sql',
+    sql: `
+ALTER TABLE agents ADD COLUMN can_mint INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agents ADD COLUMN parent_id INTEGER REFERENCES agents(id);
+CREATE INDEX agents_parent ON agents(parent_id);
+`,
+  },
 ];
 
 /**
@@ -424,6 +495,7 @@ CREATE TRIGGER security_tombstones_no_delete BEFORE DELETE ON security_tombstone
 END;
 `,
   },
+  { ...deviceMigration, name: '005_device_codes.sql' },
 ];
 
 // Workers only: what a user's Durable Object keeps next to the brain tables (worker/index.ts).
@@ -447,6 +519,7 @@ CREATE TABLE login_limiter_known (
 );
 `,
   },
+  { ...deviceMigration, name: '002_device_codes.sql' },
 ];
 
 // Workers only: RestoreLogDO (worker/restore.ts), one per user. It is a separate object because point-in-time
@@ -598,6 +671,7 @@ CREATE TABLE IF NOT EXISTS legacy_tokens (
 );
 `,
   },
+  { ...deviceMigration, name: '004_device_codes.sql' },
 ];
 
 /**

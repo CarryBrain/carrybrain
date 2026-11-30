@@ -65,10 +65,10 @@ describe('Move to… (routine handoff) from start to end', () => {
     const moved = brain.routines.move([id], openbot.id);
     expect(moved.routines[0]).toMatchObject({ owner: { name: 'Grok Bot' }, handoff_to: { name: 'OpenBot' } });
 
-    // The new agent sees it in get_brief and list_routines; the old owner still runs it until then.
+    // The new agent sees it in get_brief and get_skill's routines list; the old owner still runs it until then.
     const b1 = brain.brief(openbot).text;
     expect(b1).toContain(`Set up this routine: "Weekly client report", Every Friday 9:00 (cron 0 9 * * 5)`);
-    expect(b1).toContain(`routine_handoff_done with routine_id ${id}`);
+    expect(b1).toContain(`call handoff with routine_id ${id}`);
     expect(brain.routines.listFor(openbot).set_up).toEqual([expect.objectContaining({ id, from: 'Grok Bot' })]);
     expect(brain.brief(grok).text).not.toMatch(/Stop running/);
 
@@ -83,7 +83,7 @@ describe('Move to… (routine handoff) from start to end', () => {
     expect(view).toMatchObject({ owner: { name: 'OpenBot' }, handoff_to: null, moved_from: { name: 'Grok Bot' }, stop: { name: 'Grok Bot', note: 'moved to OpenBot', told_at: null } });
     expect(brain.brief(openbot).text).not.toMatch(/Set up this routine/);
 
-    // The old owner's next brief says stop, once; list_routines keeps it for a week.
+    // The old owner's next brief says stop, once; the routines list keeps it for a week.
     expect(brain.brief(grok).text).toContain('Stop running: "Weekly client report", Every Friday 9:00 (moved to OpenBot)');
     expect(brain.brief(grok).text).not.toMatch(/Stop running/);
     expect(brain.routines.listFor(grok).stop_running).toEqual([{ id, name: REPORT.name, schedule: REPORT.schedule, why: 'moved to OpenBot' }]);
@@ -175,7 +175,7 @@ describe('migration 003 on an existing brain', () => {
     expect(tables(db)).toEqual(expect.arrayContaining(['skills', 'routines', 'facts', 'handoffs']));
     expect(db.prepare('SELECT COUNT(*) FROM facts').pluck().get()).toBe(1);
     expect(db.prepare('SELECT COUNT(*) FROM handoffs').pluck().get()).toBe(1);
-    expect(db.prepare(`SELECT name FROM schema_migrations ORDER BY name`).pluck().all()).toEqual(['001_init.sql', '002_handoff_freshness.sql', '003_skills_routines.sql', '004_rows_and_limits.sql']);
+    expect(db.prepare(`SELECT name FROM schema_migrations ORDER BY name`).pluck().all()).toEqual(['001_init.sql', '002_handoff_freshness.sql', '003_skills_routines.sql', '004_rows_and_limits.sql', '005_hooks_and_drafts.sql', '006_agent_mint.sql']);
 
     const b = new Brain(db, 'me');
     b.clock = () => new Date('2026-11-29T10:00:00Z');

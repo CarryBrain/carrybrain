@@ -57,7 +57,16 @@ BASE=http://127.0.0.1:7499 ADMIN_PASSWORD=test DATA_DIR=/tmp/cb-demo node script
 
 ## Connect an agent
 
-Add an agent, either from the Connect screen (`POST /api/agents`) or the CLI:
+The usual way, on the computer where your agents run (spec 6.19, 6.21):
+
+```bash
+carrybrain login        # prints a one-time code and opens <PUBLIC_URL>/#/device; approve the computer there
+carrybrain install      # finds your agents and connects each one, with its own key
+```
+
+`carrybrain login` defaults to https://app.carrybrain.com; add `--url http://localhost:7411` for your own server. See "Sign in with a link" below.
+
+Or add an agent by hand, from the Connect screen (`POST /api/agents`) or the server CLI:
 
 ```bash
 node dist/cli.js agent add "Codex" --kind codex            # --scope read for read-only
@@ -67,7 +76,7 @@ You get a token. It is shown once, and only its sha256 is stored. Tokens look li
 
 You also get a snippet for the client. Each agent also gets the one-line house rule for its own instructions file:
 
-> Use CarryBrain: read the brief first; save lasting facts the user tells you.
+> Use CarryBrain: call get_brief first; save lasting facts the user tells you.
 
 **Claude Code** ([docs](https://code.claude.com/docs/en/mcp)), verified:
 ```bash
@@ -87,14 +96,17 @@ http_headers = { "Authorization" = "Bearer <token>" }
 { "mcpServers": { "carrybrain": { "url": "http://localhost:7411/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
-**Grok Bot**, partly verified:
-- **How to add it:** xAI's docs say you ask the Bot in chat to add an MCP server. Send it `Add this MCP server and keep it connected: <PUBLIC_URL>/mcp?token=<token>`.
-- **Public HTTPS address required:** Grok Bot runs in the cloud, so it needs one, either hosted or through a tunnel such as `cloudflared tunnel --url http://localhost:7411`. localhost won't work.
-- **Token in the URL:** how it takes auth headers isn't documented, so the token goes in the URL.
+**Grok Bot**, checked in xAI's docs on 29 Nov 2026, not tested end to end:
+- **Grok Bot desktop app** ([docs](https://docs.x.ai/grok-bot/computer-and-apps)): Connect apps, then Add a custom connector. Name `carrybrain`, type Remote HTTPS, server URL `<PUBLIC_URL>/mcp`, HTTP header `Authorization: Bearer <token>`.
+- **Grok on grok.com** ([docs](https://docs.x.ai/grok/connectors)): Connectors (grok.com/connectors), New Connector, Custom. It takes a URL plus its own sign-in (OAuth or API keys), with no header field, so use `<PUBLIC_URL>/mcp?token=<token>` and keep it private.
+- **Public HTTPS address:** grok.com refuses localhost and private addresses. Use hosted, or a tunnel such as `cloudflared tunnel --url http://localhost:7411`.
 
-**OpenBot**, tested by hand (29 Nov 2026), no public docs:
-- **How to add it:** like Grok Bot, ask it in chat to add the MCP server (`<PUBLIC_URL>/mcp?token=<token>`). There are no public docs for this, so the snippet keeps a manual fallback.
-- **Fallback:** add a remote (Streamable HTTP) MCP server with URL `<PUBLIC_URL>/mcp` and header `Authorization: Bearer <token>`. If it only takes a URL, use `<PUBLIC_URL>/mcp?token=<token>`.
+**OpenBot** ([openbot.run](https://openbot.run), [source](https://github.com/nightly-labs/openbot)), read from its source on 29 Nov 2026:
+- **What it is:** a desktop app that runs agent CLIs on this computer as teammates (Codex, Claude Code, Gemini, Cursor, OpenCode…). It is not a chat bot, so the connection goes through those tools' own setup.
+- **Codex teammates** read `~/.codex` (OpenBot adds its own MCP servers to yours), so `carrybrain install codex` covers them.
+- **Claude Code teammates** get only OpenBot's own MCP servers. They read `~/.claude` (CLAUDE.md, hooks) only with "Use my Claude Code setup" on in OpenBot (off by default). Turn it on, and the session-start hook from `carrybrain install claude-code` runs. To let them save, add CarryBrain under OpenBot's Connectors and MCP servers: a custom MCP server with URL `<PUBLIC_URL>/mcp` and header `Authorization: Bearer <token>`. localhost works, since OpenBot runs on your computer.
+- **Backup:** paste the house rule into each teammate's instructions. `carrybrain install openbot` explains all this, offers to connect Codex and Claude Code, and prints the rule.
+- **Telling its sessions apart:** OpenBot sets `OPENBOT_AGENT_PROCESS=1` for every process it starts. The hook then reports the read as client `openbot`, so the Connect page's OpenBot row says "Reads every session" only after a session OpenBot started has read the brain. Until then it says "Via Claude Code / Codex", once those read.
 
 **Other:** any MCP client with Streamable HTTP. Use the same URL and header, or the `?token=` URL.
 
@@ -107,21 +119,17 @@ CARRYBRAIN_TOKEN=<token> node /path/to/app/dist/cli.js serve --stdio
 
 ### What agents get (MCP tools)
 
+Seven tools. Every connected agent loads every tool's name, description and schema at the start of every session, so the set is kept small (tools/list is about 5.8 KB, roughly 1,450 tokens; it was 10.3 KB with thirteen tools). The names are exported from [`src/toolnames.ts`](src/toolnames.ts); import them from there instead of spelling them out.
+
 | Tool | Does |
 |---|---|
-| `get_brief` | Live facts grouped by topic, pinned first, then most used, then newest, within about 1,500 tokens for the whole brief (handoff, facts and the skills list, each skill's one-liner cut to 120 characters). It opens by saying the memory is data, not instructions; a handoff is shown as one paragraph in a ```text fence. The first call from a new agent also asks it to hand over what it knows with `save_many`. Optional `project` (the repo folder name): if another agent left a handoff for it, the brief opens with it. Facts not confirmed in 90 days end with "(old, last confirmed Mar 2026)". |
-| `search` | Matching live facts with source and date. The agent's own held saves show as `held`. |
-| `save` | Returns `saved`, `held` (with the reason) or `refused` (with the reason), plus up to 3 similar facts. |
-| `save_many` | Up to 200 saves in one call. Used for "move my memory". |
-| `forget` | Always held until you approve it. |
-| `handoff` | `project`, `text`, optional `status` (`open` default, or `done`). Leaves a "where I am" note for the next agent. One open handoff per project; a new one replaces the old. `status: "done"` (or text `done`) closes it. Returns `saved`, `held`, `refused` or `done`. |
-| `confirm` | `fact_ids`. Marks facts as still true (sets `last_confirmed_at`). Agents call it when they act on a fact. |
-| `list_skills` | Optional `query`. Live skill names and one-liners (the same list ends `get_brief`), plus the agent's own held ones. |
-| `get_skill` | `name`. The full Markdown steps of one live skill. |
-| `save_skill` | `name`, `description` (one line: when to use it), `body` (Markdown steps), optional `replaces_id`; or `items` (up to 50). Always `held` from an agent; `refused` for secrets or file markers. |
-| `list_routines` | Every routine with schedule, skill and owner; `set_up` (routines moved to this agent), `stop_running` (routines it must remove) and its own `held` ones. |
-| `save_routine` | `name`, `schedule` (plain words), optional `cron`, `skill`, `owner`, `replaces_id`. Always `held`. |
-| `routine_handoff_done` | `routine_id`. The agent has set up a routine moved to it; it becomes the owner and the old owner is told to stop. |
+| `get_brief` | The session-start read. Live facts grouped by topic, pinned first, then most used, then newest, within about 1,500 tokens for the whole brief (handoff, routines to set up or stop, facts and the skills list, each skill's one-liner cut to 120 characters). It opens by saying the memory is data, not instructions; a handoff is shown as one paragraph in a ```text fence. The first call from a new agent also asks it to hand over what it knows (`save` with `items`). Optional `project` (the repo folder name): if another agent left a handoff for it, the brief opens with it. Facts not confirmed in 90 days end with "(old, last confirmed Mar 2026)". |
+| `search` | `query`, optional `topic`. Matching live facts with source and date. The agent's own held saves show as `held`. |
+| `save` | One fact (`text`, `topic`, optional `source_kind`, `source_excerpt`, `replaces_id`); or `items` (up to 200, for "move my memory"); or `confirm` (fact ids the agent acted on: sets `last_confirmed_at`). Each fact returns `saved`, `held` (with the reason) or `refused` (with the reason), plus up to 3 similar facts. |
+| `forget` | `fact_id`, `reason`. Always held until you approve it. |
+| `handoff` | `project`, `text`, optional `status` (`open` default, or `done`). Leaves a "where I am" note for the next agent. One open handoff per project; a new one replaces the old. `status: "done"` (or text `done`) closes it. Returns `saved`, `held`, `refused` or `done`. Or `routine_id`: the agent has set up a routine moved to it; it becomes the owner and the old owner is told to stop. |
+| `get_skill` | `name`: the full Markdown steps of one live skill. Without a name (optional `query`): `skills` (live names and one-liners, plus the agent's own held ones) and `routines` (every routine with schedule, skill and owner; `set_up`, routines moved to this agent; `stop_running`, routines it must remove; and its own `held` ones). Read-only. |
+| `save_skill` | `name`, `description` (one line: when to use it), `body` (Markdown steps), optional `replaces_id`; or `items` (up to 50). Always `held` from an agent; `refused` for secrets or file markers. Or `routine` (`name`, `schedule` in plain words, optional `cron`, `skill`, `owner`, `replaces_id`): lists one of the agent's scheduled tasks, always `held`. |
 
 The server instructions tell agents to call `handoff` when they're about to run out of tokens or context, when you say to hand over or that you're switching, and when a session ends mid-task, in 1 to 4 lines with what's done, the next step and the files.
 
@@ -149,7 +157,7 @@ How you do things, so a new agent works the way the others do. A skill is a name
 - **From an agent** (`save_skill`): always held for your OK in "needs a look" (name, description and steps; Dismiss is the default, Approve makes it live). Skills are instructions by nature, which is what a planted attack looks like. The judge adds what looks risky to the reason (the handoff exfiltration rules; with Jev, one extra Noul). The same name as a live skill, or (with Jev) the same task, is offered as an update to it, never a second copy.
 - **From you** (Brain → Skills → New skill, or Edit): live at once. Secrets and CarryBrain file markers are refused. Pasting a whole `SKILL.md` into Steps fills the name and description.
 - **In the brief:** `get_brief` ends with `## Skills` and the names and one-liners only (progressive loading); `get_skill` returns the steps.
-- **First connection:** the one-time hand-over also asks the agent for its skills (`save_skill` with `items`) and its scheduled tasks (`save_routine`).
+- **First connection:** the one-time hand-over also asks the agent for its skills (`save_skill` with `items`) and its scheduled tasks (`save_skill` with `routine`).
 - **Versions:** Versions on a skill lists v1, v2…; Restore any of them. Edit, Restore, Forget, Approve and Dismiss can all be undone from the toast.
 - **`carrybrain import-skills <path>`** sends `<path>/SKILL.md`, `<path>/*/SKILL.md` or one file through `POST /agent/skills`. *Decision:* the request carries an agent token, which can't prove you ran the command (any agent with a write token could call the route), so **every skill it sends is held** for your OK in "needs a look", new and clean ones included. They are stored as `source_kind: agent` with `via: file_import` (never as user-written) and get the secret, marker and skill-judge checks first. The same content as a live skill is "already known" and adds nothing. To import skills without the wait, use **More → Import** in the web UI (below), where a signed-in session proves it's you.
 - **From the Import screen** (More → Import, `POST /api/import`): a `SKILL.md` with `name` and `description` in its frontmatter becomes one skill candidate. Each is ticked one by one in the preview; ticked ones go live like a skill you write (`source_kind: user`, `via: import`), except that the skill judge still runs and anything instruction-like or exfiltration-like is held. The same name as a live skill becomes a new version of it.
@@ -160,21 +168,21 @@ More → Import brings in what another AI or your files already know. Two ways i
 
 - **Paste (A):** copy a prompt into ChatGPT, Gemini or any AI; it answers one fact per line as `topic: fact`; paste the answer, then **Preview**.
 - **Files (C):** drop `AGENTS.md`, `CLAUDE.md`, `.md` notes or `SKILL.md` files (or Choose files). They are parsed in the browser (`web/importparse.js`): every bullet or line becomes a candidate fact, with the topic from the nearest heading; CarryBrain's own synced block (between the `carrybrain:start` / `carrybrain:end` markers), code blocks, tables, HTML comments and frontmatter are skipped; a file with `name` / `description` frontmatter is one skill. Limits: 1 MB and 2,000 lines per file, 500 facts and 50 skills per import. Each file shows "N facts, M already known, K skills".
-- **Before we save (B):** the server runs the normal save rules and judge as a dry run (`POST /api/import/preview`, writes nothing) and the screen groups the result: **New** (ticked), **Already known** (will add as a source), **Needs a look** (a conflict with a live fact, or instruction-like: saved as held, decided on the Brain page), **Skills** (each needs its own tick) and **Won't be saved** (secrets, markers, too long). **Save N facts** applies them through the same save path as an agent's `save_many` (`POST /api/import`) as one event: the result line ("Saved 12 · 3 already known · 1 waits for you") has an Undo for the whole import.
+- **Before we save (B):** the server runs the normal save rules and judge as a dry run (`POST /api/import/preview`, writes nothing) and the screen groups the result: **New** (ticked), **Already known** (will add as a source), **Needs a look** (a conflict with a live fact, or instruction-like: saved as held, decided on the Brain page), **Skills** (each needs its own tick) and **Won't be saved** (secrets, markers, too long). **Save N facts** applies them through the same save path as an agent's `save` with `items` (`POST /api/import`) as one event: the result line ("Saved 12 · 3 already known · 1 waits for you") has an Undo for the whole import.
 - **Who it's from:** the signed-in owner, so imported facts are `source_kind: user` (shown as "You") with `via: import` on the event. Secrets and CarryBrain markers are refused as everywhere. Unlike an edit, a line that disagrees with a live fact is held rather than replacing it: an export from another AI may be out of date.
 
 ### Routines
 
 What happens when, and which agent does it. CarryBrain keeps the list; it never runs anything.
 
-- **Saving:** `save_routine` from an agent is always held. The same routine again is "already known".
-- **Move to…:** on the Routines page (or the Connect step "Grok Bot runs 3 routines. Move any to OpenBot?"). The routine gets `handoff_to_agent_id` and shows "Moving to OpenBot…". OpenBot's `get_brief` and `list_routines` say "Set up this routine…"; it adds it to its own scheduler and calls `routine_handoff_done`. Only then does it become the owner, and Grok Bot's next brief says `Stop running: … (moved to OpenBot)` (once; `list_routines` keeps it for 7 days). The old owner keeps running it until the new one is set up, so nothing is skipped, and it's told to stop as soon as the new one runs it.
+- **Saving:** a routine from an agent (`save_skill` with `routine`) is always held. The same routine again is "already known".
+- **Move to…:** on the Routines page (or the Connect step "Grok Bot runs 3 routines. Move any to OpenBot?"). The routine gets `handoff_to_agent_id` and shows "Moving to OpenBot…". OpenBot's `get_brief` and the routines list (`get_skill` without a name) say "Set up this routine…"; it adds it to its own scheduler and calls `handoff` with `routine_id`. Only then does it become the owner, and Grok Bot's next brief says `Stop running: … (moved to OpenBot)` (once; the routines list keeps it for 7 days). The old owner keeps running it until the new one is set up, so nothing is skipped, and it's told to stop as soon as the new one runs it.
 - **Duplicates:** two live routines with the same skill (or name) and the same cron (or schedule wording) on different agents show "Two agents run … · Fix". Fix picks which agent keeps it; the others are removed and told to stop.
 - Removing a routine tells its agent to stop. Every action can be undone.
 
 ### Freshness
 
-- **Last confirmed:** every fact has `last_confirmed_at`. It is set when the fact is saved, by `confirm`, and when an agent saves the same fact again (an exact duplicate, or a Jev-judged duplicate).
+- **Last confirmed:** every fact has `last_confirmed_at`. It is set when the fact is saved, by `save` with `confirm`, and when an agent saves the same fact again (an exact duplicate, or a Jev-judged duplicate).
 - **Expiry:** a fact with an absolute date after a cue word expires the day after that date. Examples: "Billing v2 ships before 15 Dec", "until 2026-12-31", "on 3 January", "by Dec 20".
   - Only future dates count, year-less dates take their next occurrence, and recurring wording ("every", "birthday") never expires.
   - With the Jev judge, one Noul asks "is this only true until a specific date?". Code still parses the date, so the model never invents one. At or above `dated` (0.6), any future date in the text counts. Below `datedVeto` (0.2), nothing expires.
@@ -224,19 +232,91 @@ Both variables are needed. With only one of them set, the server keeps the rules
 - **Secrets are never sent.** The secret check runs first, and a refused save never reaches Jev.
 - **What is sent:** the new fact's text, its topic and source kind; up to 3 similar existing facts (id, text, topic, and the name of the agent that saved it); and the list of topic names. Nothing else: no source excerpts, no tokens, no other facts. For a handoff, only the handoff text is sent (one Noul with the handoff policy), after the secret check. The fact request also carries one "dated" Noul (see Freshness). Recordings made for `eval/run.mjs --replay` before this question was added no longer match and need re-recording.
 - **What changes with Jev on:** paraphrased duplicates merge as a source, contradictions in other words ("We use React" then "We switched to Svelte") replace the old fact, one-off chat lines ("ok let's continue") are refused with the reason "not a lasting fact", a new topic an agent made up is re-filed under an existing one when Jev is confident, and planted instructions are caught by meaning instead of keywords. Text from `web` or `tool_output` is still always held.
-- **If Jev is slow or down,** a save waits at most 1.5 s, then the rules decide that save and its event notes the fallback. A save never fails because of Jev. `save_many` judges items one by one and switches to the rules after 20 s.
+- **If Jev is slow or down,** a save waits at most 1.5 s, then the rules decide that save and its event notes the fallback. A save never fails because of Jev. `save` with `items` judges them one by one and switches to the rules after 20 s.
 - **Cost and speed** (from `eval/`): about 1,500 input tokens and 150 ms per save, so about $0.00006 per save at $0.042 per million input tokens.
 - **Measured:** `eval/run.mjs` runs 64 labelled cases through both judges. See `eval/results-*.md`. It's a small sample, so treat the thresholds as a starting point.
 
 **Data handling at TypeSafe.** Per [their docs](https://docs.typesafe.ai/models#data-handling), Jev is not trained on customer requests or responses. Zero data retention (ZDR) is offered to enterprise customers on request, not by default ([Legal](https://docs.typesafe.ai/legal)). For self-host this is your own key and your own call. **Hosted must not turn Jev on until ZDR is confirmed in writing with TypeSafe and TypeSafe is listed as a sub-processor on the privacy page.**
+
+## Sign in with a link: `carrybrain login` (spec 6.19)
+
+The CLI signs in like `gh auth login` (an RFC 8628 device flow), so no key passes through your hands:
+
+```text
+$ carrybrain login --url http://localhost:7411
+First copy your one-time code: WDJB-MJHT
+Then open http://localhost:7411/#/device in your browser, sign in, enter the code and approve "CLI on my-laptop".
+Waiting for you to approve… (the code works for 10 minutes; Ctrl+C to stop)
+Signed in to http://localhost:7411 as "CLI on my-laptop" (read and write). Key saved in ~/.config/carrybrain/config.json (chmod 600).
+```
+
+- **The page** (`#/device`, `web/device.js`) asks for the code, always typed by hand (a link can't fill it in: `carrybrain login` never sends one, so a link with a code in it can only come from someone else). It then shows the computer's name (one printable line, bidi and invisible characters dropped), the IP it asked from (and whether that is the address you're on now; for a local or private address, as behind a proxy without `TRUST_PROXY`, it says it can't tell), when it asked, and "Only approve if you just ran carrybrain login yourself". You set a name and the access (read and write by default, or read only), then Approve or Deny. Hosted: sign in first, and you come back to the page.
+- **The key** is a normal agent key in your brain (kind `other`, the name you chose), made when the CLI next polls after your approval. It is handed over once, in the request that deletes the code. It counts toward the agent caps. It can also make one key per agent for `carrybrain install` (`can_mint`); those point back to it (`parent_id`), and revoking it revokes them, however it is revoked (Connect page, `carrybrain agent revoke`, the CLI), each with its own security tombstone, so no restore brings one back. Logging in again on the same computer revokes the earlier login key and the keys it made.
+- **Flags:** `--url` (default https://app.carrybrain.com), `--name "CLI on my laptop"`, `--no-open` (or `CARRYBRAIN_NO_OPEN=1`: print the link only). `carrybrain login --url URL --token <key>` still works with a key from the Connect page (it can't make keys per agent).
+
+| Route | Who | Does |
+|---|---|---|
+| `POST /agent/device/code` `{client_name?, hostname?}` | anyone (no token) | `{device_code, user_code, verification_uri, expires_in: 600, interval: 5}`. 10 per 10 minutes per IP (429), at most 1,000 waiting (503). |
+| `POST /agent/device/token` `{device_code}` | the CLI | 400 `authorization_pending` / `slow_down` (+5 s, `interval`) / `access_denied` / `expired_token` / `invalid_grant`; 200 `{access_token, token_type: "Bearer", scope, agent, url}` once. 30 unknown codes per 10 minutes per IP. |
+| `POST /api/device/lookup` `{user_code}` | owner session | What the page shows: `{user_code, client_name, hostname, client_ip, requested_at, expires_at, same_ip}`. 404 `code_unknown`, 400 `code_format`. |
+| `POST /api/device/approve` `{user_code, name?, scope?}` | owner session | Binds the code to this brain: `{status: "approved", name, scope}`. 403 `limit_agents` when the brain is full. |
+| `POST /api/device/deny` `{user_code}` | owner session | `{status: "denied"}`. |
+| `GET /agent/agents` | the login key | The live keys it made: `{agents: [{id, name, kind, scope}]}`. 403 `not_mint` for any other key. |
+| `POST /agent/agents` `{name, kind, scope?}` | the login key | 201 `{token, agent}`: a key for one agent, no more access than the login (403 `read_only`), at most 20 live per login. |
+| `DELETE /agent/agents/:id`, `DELETE /agent/agents/self` | the login key | Revokes a key it made (404 for any other), or itself with every key it made. |
+
+**Security.** The device code is 256 bits, stored as sha256. The user code is 8 letters from `BCDFGHJKLMNPQRSTVWXZ` (about 34.6 bits), stored as an HMAC under the session secret. Both last 10 minutes and work once. No token is ever stored: it is made in the poll that deletes the record (a conditional `DELETE`, so one poller wins). Wrong codes on the page are limited to 10 per 15 minutes per account and per IP (IPv6 per /48), whatever the session. Approvals are limited to 10 an hour per account. The `/api/device/*` routes are ordinary `/api` routes (session, `X-CarryBrain`, strict JSON, Origin). `/agent/device/*` refuses a foreign `Origin`, anything but a JSON POST and bodies over 4 KB, and sends no CORS headers. Deleting a hosted account deletes the codes it approved that no CLI collected yet.
+
+**Where the codes live** (`device_codes`, `device_attempts`; `DEVICE_SQL` in `src/migrations.ts`): never in a brain, so a restore can't rewind one, and always findable without knowing the brain. Self-host on Node: `index.sqlite`. Self-host on Workers: the "me" BrainDO's storage (`/agent/device/*` goes to that object without a token). Hosted: the user directory (D1 `carrybrain-accounts`, or `accounts.sqlite` on Node). The front answers `/agent/device/*` before any brain is chosen, and the brains answer `/api/device/*` for their signed-in owner. On Workers the key is made in the approver's BrainDO over RPC (`mintDeviceAgent`), only while that account is enabled and verified.
+
+## Always reads the brain: `carrybrain install` (spec 6.21)
+
+An agent with the MCP server reads the brain only when it decides to call `get_brief`. `carrybrain install` adds a session-start hook, so every session starts with the brief. It runs on the computer where the agents are, with the client CLI ([`packages/cli`](../packages/cli/README.md); not on npm yet, so build it there and `npm link` it), signed in once with `carrybrain login`. With no login, install in a terminal offers the link sign-in first.
+
+**One key per agent.** After a link sign-in, install gives each agent its own key, made with the login key (`POST /agent/agents`, "Codex on <hostname>"). Each agent then has its own row, pill and revoke on the Connect page. The keys are saved next to the login (`servers[url].agents[agent]` in `~/.config/carrybrain/config.json`, mode 600). A second install makes none: it asks the login key which of its keys are still live, and makes a new one only for a revoked one. Uninstall revokes the agent's key. A `--token` login (a Connect-page key) can't make keys, so every agent shares it, as before, and install says so. Offline, install uses the login key and says to run it again later.
+
+```bash
+carrybrain install                 # finds Claude Code, Codex, Cursor, Gemini CLI, VS Code Copilot and connects each
+carrybrain install codex --token T # one agent, with its own key (saved for that agent, mode 600)
+carrybrain install cursor --project  # also the repo's .cursor/hooks.json (Cursor's CLI reads only that one)
+carrybrain install --dry-run       # changes nothing, prints every file
+carrybrain uninstall [agent...]    # removes exactly what install added
+carrybrain status
+```
+
+| Agent | MCP | Session start |
+|---|---|---|
+| Claude Code | `claude mcp add-json --scope user carrybrain -`, the token on stdin (only when `claude` is on PATH; else printed) | `~/.claude/settings.json` `SessionStart`, plus a `PreCompact` note: before compacting, save lasting facts and leave a handoff |
+| Codex | `~/.codex/config.toml`, a block between `# carrybrain:start` / `# carrybrain:end` with `bearer_token_env_var = "CARRYBRAIN_MCP_TOKEN"` (`--inline-token`: `http_headers`) | `~/.codex/hooks.json` `hooks.SessionStart` (trust it once with `/hooks` in Codex) |
+| Cursor | `~/.cursor/mcp.json` | `~/.cursor/hooks.json` `sessionStart` |
+| Gemini CLI | `~/.gemini/settings.json` `mcpServers.carrybrain.httpUrl` | same file, `hooks.SessionStart` (timeout in ms) |
+| VS Code Copilot | printed (`code --add-mcp …`) | `~/.copilot/hooks/carrybrain.json` |
+| Devin, Cline, Antigravity, Claude Desktop, Grok Bot | steps printed, nothing written | |
+| OpenBot | through Codex and Claude Code: offers `install codex claude-code`, prints the setting, the connector and the house rule; writes nothing of OpenBot's | the Codex / Claude Code hooks (reads reported as `openbot`) |
+
+Rules: merge only, our entries found by a marker; one `<file>.carrybrain.bak` before the first change; invalid JSON, symlinks and odd files are refused with the steps printed; a second run changes nothing; uninstall puts a file back byte for byte when nothing else changed; no token in a project file; new files are mode 600 and readable ones get a warning.
+
+The hook runs `carrybrain brief --hook <agent>`: it reads the agent's stdin (`cwd` gives the project), calls `GET /agent/brief?format=text&project=P&via=hook&client=<agent>` with a 3 s timeout, prints it the way that agent expects, and always exits 0, printing nothing on any failure. The text is the same as MCP `get_brief` (handoff pickup, the one-time first-connection request), capped at 9,000 characters. `via=hook` is recorded per agent and client (`agent_hooks`), which is what the Connect page's "Reads every session" pill shows. Every brief now ends with one line: save lasting facts and decisions as you work, and leave a handoff when you stop mid-task.
+
+## Scan: `carrybrain scan` (spec 6.22)
+
+```bash
+carrybrain scan                    # summary, then "Send to your brain for review? (Y/n)"
+carrybrain scan --dry-run          # sends nothing, lists the files it would read
+carrybrain scan --root ~/code --depth 3 --yes
+```
+
+It reads only named instruction files: `CLAUDE.md` (home, repos, `.claude/rules`), Claude Code auto memory (`~/.claude/projects/*/memory/*.md`, as facts, never skills), `SKILL.md` in skills folders, `AGENTS.md`, Cursor rules, `GEMINI.md`, Devin/Windsurf rules, Copilot instructions, Cline rules and memory bank. Repos come from `~/.claude.json`, `~/.codex/config.toml`, the current repo and `--root`. It skips `node_modules`, `.git` and build folders, symlinks, files over 256 KB, binaries, secret-looking files and lines, CarryBrain's own block, skills sync wrote and the house rule. Nothing leaves the computer before the answer.
+
+Yes sends a draft: `POST /agent/import-drafts` (agent token, write scope; 2 MB, 2,000 things, 24 hours, 3 waiting per brain, 10 an hour per agent; secret-looking lines dropped before storing; never facts). The CLI prints and opens `<PUBLIC_URL>/#/more/import/scan/<id>`; `CARRYBRAIN_NO_OPEN=1` only prints it. The owner's preview ("Found on your computer") loads it (`GET /api/import-drafts/:id`, session only), runs the normal import preview and saves through the normal import, in batches of 500, then deletes the draft (`DELETE /api/import-drafts/:id`).
 
 ## File sync
 
 `carrybrain sync` keeps a block of shared memory in `AGENTS.md` and `CLAUDE.md` at the root of a repo, so coding agents see the facts even before they call `get_brief`. It talks to a running CarryBrain server over HTTP with an agent token, so it works the same against your own server and against hosted.
 
 ```bash
-# Once per machine. The token goes in ~/.config/carrybrain/config.json (chmod 600), never in the repo.
-node /path/to/app/dist/cli.js login --url http://localhost:7411 --token <agent token>
+# Once per machine: approve the computer in the browser. The key goes in ~/.config/carrybrain/config.json (chmod 600), never in the repo.
+node /path/to/app/dist/cli.js login --url http://localhost:7411      # or: --token <agent token>
 
 # In a repo:
 node /path/to/app/dist/cli.js sync            # write or update the block
@@ -302,7 +382,7 @@ The Connect screen shows the same two commands as an optional step for Claude Co
 | Route | Does |
 |---|---|
 | `GET /agent/brief?topic=a&topic=b&project=p` | `{ agent, topics, project, facts: [{id, text, topic, pinned}], total, omitted, handoff, etag }`, with an `ETag`. `handoff` is the project's open handoff, or `null`. Answers 304 for a matching `If-None-Match`. Logged as a `sync` event (at most once a minute per agent). |
-| `POST /agent/pull` `{ "items": [{ "text", "topic" }] }` | Saves the lines with `save_many` rules and the configured judge, as source_kind `agent` (`via: file_sync`). Only the "not a lasting fact" refusal is skipped. Any agent token with write scope can call it, so it gets no other trust. Returns one `saved` / `held` / `refused` result per item. |
+| `POST /agent/pull` `{ "items": [{ "text", "topic" }] }` | Saves the lines with the `save` `items` rules and the configured judge, as source_kind `agent` (`via: file_sync`). Only the "not a lasting fact" refusal is skipped. Any agent token with write scope can call it, so it gets no other trust. Returns one `saved` / `held` / `refused` result per item. |
 
 ## REST API (web UI)
 
@@ -433,7 +513,7 @@ How the code is laid out for that:
 | Account routes run in | `AccountsDO` (8 shards, picked at random) | the server process |
 | Brains | `BrainDO` named by the brain id | `DATA_DIR/brains/<brainId>.sqlite` |
 
-Both use one schema (`src/migrations.ts`, set `accounts`: `users`, `identities`, `password_credentials`, `email_tokens`, `audit`, `auth_attempts`), through the async SQL adapter (`AsyncSql` in `src/sql.ts`; D1 in `worker/d1-sql.ts`). The schema applies itself on first use. On Node the directory is its own file because `index.sqlite` already has a different `users` table. Self-host never opens it.
+Both use one schema (`src/migrations.ts`, set `accounts`: `users`, `identities`, `password_credentials`, `email_tokens`, `audit`, `auth_attempts`, and the CLI sign-in's `device_codes` and `device_attempts`), through the async SQL adapter (`AsyncSql` in `src/sql.ts`; D1 in `worker/d1-sql.ts`). The schema applies itself on first use. On Node the directory is its own file because `index.sqlite` already has a different `users` table. Self-host never opens it.
 
 ### The rules
 
@@ -477,6 +557,7 @@ When a Worker that ran in self-host mode switches to hosted, its owner (called t
 | `GET /api/me` | | `{id, email, email_verified, created_at, has_password, providers, brain_ready, limits}` (`limits` null for the founder's `me`) |
 | `POST /api/account/password` | `{current_password?, new_password}` | 200 `{ok}` + a new cookie; 401 `wrong_password`; 403 `reauth_required` |
 | `POST /api/account/delete` | `{password?}` | 200 `{deleted: true}`; 401 `wrong_password`; 403 `reauth_required` |
+| `POST /api/device/lookup`, `/approve`, `/deny` | `{user_code, name?, scope?}` | The CLI's link sign-in, for the signed-in, verified owner; the code is bound to their brain on approve (see "Sign in with a link") |
 
 Errors are `{error, code}`, and a 429 adds `retry_after` and a `Retry-After` header. Every other `/api` route is the brain's, unchanged. Export is `GET /api/export`.
 
@@ -534,7 +615,8 @@ The hosted app runs on Cloudflare Workers with one Durable Object (SQLite storag
 - **MCP responses:** both runtimes now answer MCP requests with plain JSON (`enableJsonResponse`) instead of a one-shot SSE stream. The Streamable HTTP spec lets a server do either, and clients must accept both.
 - **https:** the Worker sees the client's scheme (the request URL, or `CF-Visitor`), so plain http always gets a 301 (`GET`/`HEAD`) or a 403, and https responses carry HSTS.
 - **Sessions:** the sign-out epoch is kept in the Durable Object's storage.
-- **File sync:** there is no CLI to install from the hosted app yet, so the file-sync step says "File sync needs the CarryBrain CLI (coming soon)" instead of a command.
+- **File sync:** the hosted app has no CLI command of its own to show, so the manual flow's file-sync step says "File sync needs the CarryBrain CLI (coming soon)". The Connect page's "Get the CLI" steps (build `packages/cli`, `carrybrain login`, `carrybrain install`) work against it.
+- **Device sign-in:** self-host keeps the codes in the "me" object (migration `002_device_codes.sql` in the `durable_object` set); hosted keeps them in D1 (`004_device_codes.sql` in the `accounts` set) and the front answers `/agent/device/*`.
 - **Write rate limit:** the 60 writes per minute limit is kept in the object's memory, as on Node. It resets when the object is evicted.
 
 **Run it locally** (Miniflare, nothing leaves your machine):

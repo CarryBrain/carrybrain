@@ -19,7 +19,7 @@
 //     request can create an object for an unknown user. The brain still checks the token's hash.
 
 import { DurableObject } from 'cloudflare:workers';
-import { createHandler, isAppPath, json, bearer, requireHttps, securityHeaders, withHeaders, type AppHandler, type Scheme, type TenancyLike } from '../src/app.js';
+import { createHandler, isAppPath, json, bearer, readJson, requireHttps, securityHeaders, withHeaders, type AgentInput, type AppHandler, type Scheme, type TenancyLike } from '../src/app.js';
 import { Brain, type AgentKind, type AgentRow, type Scope } from '../src/brain.js';
 import { LoginLimiter, trustedSessionAuth, type LimiterState, type LimiterStore, type SessionStore } from '../src/auth.js';
 import { HOSTED_LIMITS } from '../src/brain.js';
@@ -27,6 +27,10 @@ import { Sessions, hostedConfigFromEnv, hostedConfigProblem, turnstileFromEnv } 
 import { forBrain, hostedFront, turnstileCsp } from '../src/hosted/front.js';
 import { ACCOUNTS_IP_HEADER, ACCOUNTS_SCHEME_HEADER, AccountsDO, accountsShard, directoryStore } from './accounts.js';
 import { judgeFromEnv } from '../src/judge.js';
+import { pruneDrafts } from '../src/importdrafts.js';
+import { DeviceFlow, DEVICE_AGENT_KIND, isDevicePath, tenancyMint, type DeviceMint } from '../src/device.js';
+import { asyncSql } from '../src/sql.js';
+import { directoryDb } from './d1-sql.js';
 import { runMigrations } from '../src/sql.js';
 import { SELF_HOST_USER, TOKEN, USER_ID, newSignedToken, newToken, sha256, tokenUser } from '../src/tokens.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -184,7 +188,10 @@ async function route(req: Request, url: URL, env: Env, scheme: Scheme): Promise<
   if (mode(env) === 'hosted') return hostedRoute(req, url, env, scheme);
 
   let userId: string | null;
-  if (url.pathname === '/mcp' || url.pathname.startsWith('/agent/')) {
+  if (isDevicePath(url.pathname)) {
+    // The CLI's device sign-in has no token yet: self-host has one brain, and its object keeps the codes.
+    userId = SELF_HOST_USER;
+  } else if (url.pathname === '/mcp' || url.pathname.startsWith('/agent/')) {
     const isMcp = url.pathname === '/mcp';
     if (isMcp && req.method !== 'POST') {
       return json(405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }, { Allow: 'POST' }, 'application/json');
@@ -220,6 +227,20 @@ async function hostedRoute(req: Request, url: URL, env: Env, scheme: Scheme): Pr
   }
   const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
   const cfg = hostedConfigFromEnv(env as unknown as Record<string, string | undefined>, env.PUBLIC_URL, false);
+  if (isDevicePath(url.pathname)) {
+    // The CLI's device sign-in (src/device.ts): no token and no brain yet, so the front answers it from D1. An
+    // approved code makes its agent in the approver's BrainDO, only while that account is enabled and verified.
+    const store = await directoryStore(env);
+    const mint: DeviceMint = async (brainId, input) => {
+      const u = await store.userByBrainId(brainId);
+      if (!u || u.disabled_at || !u.email_verified_at) throw new HttpError(403, "That account can't connect agents now.", {}, 'access_denied');
+      const r = await env.BRAIN.get(env.BRAIN.idFromName(brainId)).mintDeviceAgent(brainId, input);
+      if (!r.ok) throw new HttpError(r.status, r.error, {}, r.code);
+      return { token: r.token, agent: r.agent };
+    };
+    const device = new DeviceFlow(store.db, { key: cfg.sessionSecret, publicUrl: cfg.publicUrl, mint });
+    return (await device.handleAgent(req, url.pathname, ip, (q, max) => readJson(q, max)))!;
+  }
   const sessions = new Sessions(cfg, await directoryStore(env), Date.now, brainCache);
   const d = await hostedFront(req, url, sessions);
   if (d.kind === 'refuse') return d.response;
@@ -458,6 +479,7 @@ export class BrainDO extends DurableObject<Env> {
         // cliCommand null: there is no CLI to install yet, so the file-sync step says so instead of a placeholder command.
         {
           tenancy: this.tenancy!, sessionSecret: this.env.SESSION_SECRET ?? '', sessions: this.sessionStore(), loginLimiter: this.loadLimiter(), cliCommand: null, restore,
+          device: await this.deviceFlow(),
           // Hosted: the front checked the session against D1; this brain trusts its header, for this brain only.
           ...(mode(this.env) === 'hosted' ? { uiAuth: trustedSessionAuth(userId) } : {}),
         },
@@ -575,6 +597,40 @@ export class BrainDO extends DurableObject<Env> {
   }
 
   /**
+   * The CLI's device sign-in (src/device.ts). Self-host: the codes live in this ("me") object's storage and agents are
+   * made right here. Hosted: the codes live in D1 (the front answers the CLI); this brain only answers its owner's
+   * /api/device/* (the approve page).
+   */
+  private async deviceFlow(): Promise<DeviceFlow | undefined> {
+    const key = this.env.SESSION_SECRET ?? '';
+    const publicUrl = this.env.PUBLIC_URL.replace(/\/+$/, '');
+    if (!key) return undefined;
+    if (mode(this.env) === 'hosted') {
+      return this.env.ACCOUNTS_DB ? new DeviceFlow(await directoryDb(this.env.ACCOUNTS_DB), { key, publicUrl }) : undefined;
+    }
+    return new DeviceFlow(asyncSql(this.db), { key, publicUrl, mint: tenancyMint(this.tenancy!) });
+  }
+
+  /**
+   * RPC (hosted, the front's device sign-in): makes the carrybrain login key for an approved code in this brain. Fails
+   * closed while a restore is finishing. Errors come back as values (status, code), as for restoreFromBackup.
+   */
+  async mintDeviceAgent(brainId: string, input: { name: string; scope: Scope }): Promise<
+    | { ok: true; token: string; agent: { id: number; name: string; scope: string } }
+    | { ok: false; status: number; error: string; code?: string }> {
+    if (this.destroyed || !USER_ID.test(brainId) || !this.hasTables() || !this.bindUser(brainId)) return { ok: false, status: 410, error: 'This brain is gone.', code: 'access_denied' };
+    this.openBrain(brainId);
+    if (!(await this.checkIn(brainId)) || this.restorePhase !== null) return { ok: false, status: 503, error: 'The brain is finishing a restore. Run carrybrain login again in a moment.', code: 'temporarily_unavailable' };
+    try {
+      const { agent, token } = this.tenancy!.createAgent(brainId, { name: input.name, kind: DEVICE_AGENT_KIND, scope: input.scope, canMint: true });
+      return { ok: true, token, agent: { id: agent.id, name: agent.name, scope: agent.scope } };
+    } catch (e) {
+      if (e instanceof HttpError) return { ok: false, status: e.status, error: e.message, code: e.code };
+      throw e;
+    }
+  }
+
+  /**
    * RPC (hosted account delete): deletes all of this brain's storage. Point-in-time recovery history ages out within
    * 30 days, like the R2 files (spec 9: deleted within 30 days). This instance serves nothing after (410).
    * Idempotent, so a delete that failed at a later step (RestoreLogDO, R2, D1) can be retried: already destroyed in
@@ -635,6 +691,7 @@ export class BrainDO extends DurableObject<Env> {
       next = now + 3600_000;
     }
     try { this.brain?.pruneEvents(); } catch (e) { console.error('carrybrain: pruning events failed', e); }
+    try { if (this.brain) pruneDrafts(this.brain); } catch (e) { console.error('carrybrain: pruning scan drafts failed', e); }
     await this.ctx.storage.setAlarm(next);
   }
 
@@ -833,19 +890,22 @@ class DoTenancy implements TenancyLike {
     return this.brain;
   }
 
-  createAgent(userId: string, input: { name: string; kind: AgentKind; scope?: Scope }): { agent: AgentRow; token: string } {
+  createAgent(userId: string, input: AgentInput): { agent: AgentRow; token: string } {
     const brain = this.openBrain(userId);
     const token = this.tokenFactory(userId);
-    const agent = brain.insertAgent(input.name, input.kind, input.scope ?? 'write', sha256(token));
+    const agent = brain.insertAgent(input.name, input.kind, input.scope ?? 'write', sha256(token), { canMint: input.canMint, parentId: input.parentId });
     return { agent, token };
   }
 
+  /** As Tenancy.revokeAgent: a carrybrain login key takes the keys it made with it, each with its own tombstone. */
   async revokeAgent(userId: string, agentId: number): Promise<AgentRow> {
     const brain = this.openBrain(userId);
     const before = brain.getAgent(agentId);
     if (!before) return brain.revokeAgent(agentId); // the brain's 404
     await this.tombstone(before.token_hash, 'revoked', before.revoked_at ?? this.clock().toISOString());
-    return brain.revokeAgent(agentId);
+    const agent = brain.revokeAgent(agentId);
+    for (const c of brain.childAgents(agentId)) await this.revokeAgent(userId, c.id);
+    return agent;
   }
 
   async updateAgent(userId: string, agentId: number, patch: { name?: string; scope?: Scope }): Promise<AgentRow> {

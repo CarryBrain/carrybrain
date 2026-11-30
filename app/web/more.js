@@ -21,7 +21,7 @@ export async function renderMore(main, { session, rest = [], account = null }) {
   const agentList = h('ul', { class: 'more-list' });
   const paintAgents = (list) => {
     if (!list.length) {
-      agentList.replaceChildren(h('li', { class: 'more-row' }, h('p', { class: 'muted' }, 'No agents yet. ', h('a', { href: '#/connect/new' }, 'Connect one'), '.')));
+      agentList.replaceChildren(h('li', { class: 'more-row' }, h('p', { class: 'muted' }, 'No agents yet. ', h('a', { href: '#/connect' }, 'Connect one'), '.')));
       return;
     }
     agentList.replaceChildren(...list.map((a) => h('li', { class: `more-row agent-row${a.revoked_at ? ' is-revoked' : ''}` }, agentRow(a, reloadAgents))));

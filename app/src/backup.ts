@@ -19,6 +19,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, s
 import { basename, join } from 'node:path';
 import { HttpError } from './errors.js';
 import { tryChmod } from './db.js';
+import { pruneDrafts } from './importdrafts.js';
 import type { Tenancy } from './tenancy.js';
 import {
   RESTORE_DAYS, SNAPSHOT_HOUR, UNDO_WINDOW_MS, afterRestore, agentSecurity, beforeRestoreLabel, checkCooldown, countBrain,
@@ -100,6 +101,7 @@ export class NodeBackups implements RestoreService {
     this.prune(userId);
     // The daily hook for the brain's own upkeep: old read-only events go (Brain.pruneEvents), after the snapshot has them.
     try { brain.pruneEvents(); } catch (e) { console.error(`carrybrain: pruning events for ${userId} failed: ${(e as Error).message}`); }
+    try { pruneDrafts(brain); } catch (e) { console.error(`carrybrain: pruning scan drafts for ${userId} failed: ${(e as Error).message}`); }
     const st = statSync(file);
     return { day, file, at: st.mtime.toISOString(), bytes: st.size };
   }

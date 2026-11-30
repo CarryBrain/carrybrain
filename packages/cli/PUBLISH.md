@@ -24,6 +24,7 @@ From the repo root:
 cd packages/cli
 npm ci                     # esbuild, typescript, @types/node (dev only; the package has no runtime deps)
 npm run typecheck
+npm test                   # builds, then runs the bundle in temp HOME folders
 npm version patch          # or minor; first release: leave 0.1.0 as is and skip this line
 npm pack --dry-run         # must list exactly: LICENSE, README.md, dist/carrybrain.js, package.json
 npm publish --access public
@@ -63,3 +64,11 @@ The file-sync step in the connect snippets doesn't name an npm command yet. Line
    - lines 149-153: the "without a CLI to run (Workers)" test expects the "coming soon" step. Change it to expect the `npx @carrybrain/cli` command for the hosted URL, or delete it if the null path is removed.
 
 5. **`app/README.md`**: wherever the file-sync section says `carrybrain login` / `carrybrain sync` from a server install, add the `npx @carrybrain/cli …` form for other machines.
+
+6. **Connect page (`app/web/connect.js`, spec 6.21)**: until the CLI is published, "Other ways to connect" (and "First time? Get the CLI" on the agent list) tells people to build it from the repo (`git clone …`, `cd carrybrain/packages/cli && npm ci && npm run build && npm link`). Once it's on npm:
+   - In `cliHelp()`, replace the "Get the CLI" paragraph and the `git clone` command with `npm install -g @carrybrain/cli` (or `npx @carrybrain/cli install`), and drop "isn't on npm yet".
+   - The `carrybrain install` and `carrybrain install <agent>` commands on the page stay as they are: `npm install -g` puts `carrybrain` on PATH. If people should use `npx` instead, the hooks still work, because `install` writes the absolute path of the script it ran from (`selfCommand()` in `app/src/install.ts`); show `npx @carrybrain/cli install` on the page then.
+   - The sign-in commands made by "Create a key" (`carrybrain login …` and `carrybrain install <agent> --url … --token …`) need no change with a global install.
+
+7. **`landing/v1-spec.md` 6.21 / 6.22 and the Status table**: change "CLI not on npm yet (build from `packages/cli`)" to the published command.
+

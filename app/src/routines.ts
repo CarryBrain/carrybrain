@@ -1,8 +1,8 @@
 // Routines (spec 6.15): what happens when, and which agent does it. CarryBrain keeps the list; it never runs anything.
 //
-// - An agent's save_routine is always held for the user's OK (like skills). Secrets and file markers are refused.
+// - An agent's routine (save_skill with routine) is always held for the user's OK (like skills). Secrets and file markers are refused.
 // - "Move to…" (the user): sets handoff_to_agent_id. The new agent sees "Set up this routine…" in get_brief and
-//   list_routines, sets it up in its own scheduler and calls routine_handoff_done. Only then does it become the owner,
+//   get_skill's routines list, sets it up in its own scheduler and calls handoff with routine_id. Only then does it become the owner,
 //   and the old owner's next brief says "Stop running: … (moved to X)". The old owner keeps running it until the new
 //   one is set up, so the routine never stops; the old one is told to stop as soon as the new one runs it.
 // - Duplicates: two live routines with the same skill (or name) and the same schedule on different agents show as a
@@ -13,6 +13,7 @@ import type { AgentRow, Brain, EventDetail, RoutineChange } from './brain.js';
 import { HttpError } from './errors.js';
 import { MAX_ROUTINE_NAME, MAX_ROUTINE_SCHEDULE, detectMarker, detectSecret, handoffHoldReasons, normalize } from './rules.js';
 import { oneLine, slugify } from './skillfile.js';
+import { TOOLS } from './toolnames.js';
 
 export type RoutineStatus = 'live' | 'held' | 'replaced' | 'forgotten';
 export interface RoutineRow {
@@ -36,7 +37,7 @@ type Snapshot = Partial<Pick<RoutineRow, (typeof FIELDS)[number]>>;
 /** What undo compares: if any of these moved on since, the undo is refused. */
 const GUARD = ['status', 'owner_agent_id', 'handoff_to_agent_id'] as const;
 
-/** How long "Stop running" stays in list_routines after the agent was first told. */
+/** How long "Stop running" stays in the routines list (get_skill) after the agent was first told. */
 const STOP_LIST_DAYS = 7;
 const AGENT_HOLD = 'New routine from an agent: waits for your OK.';
 
@@ -131,7 +132,7 @@ export class RoutineBook {
     if (!n) return { root: null };
     const s = this.db.prepare(`SELECT root_id FROM skills WHERE status IN ('live','held') AND (slug = ? OR name = ? COLLATE NOCASE) ORDER BY status = 'live' DESC, id DESC LIMIT 1`)
       .get(slugify(n), n) as { root_id: number } | undefined;
-    return s ? { root: s.root_id } : { root: null, note: `No skill named "${n}" yet, so the routine is saved without one. Save the skill with save_skill, then save the routine again.` };
+    return s ? { root: s.root_id } : { root: null, note: `No skill named "${n}" yet, so the routine is saved without one. Save the skill with ${TOOLS.saveSkill}, then save the routine again.` };
   }
 
   private resolveOwner(agent: AgentRow, owner: string | undefined): number {
@@ -143,7 +144,7 @@ export class RoutineBook {
     return agent.id;
   }
 
-  /** save_routine: always held for the user's OK. The same routine again (same owner, name and schedule) is "already known". */
+  /** save_skill with routine: always held for the user's OK. The same routine again (same owner, name and schedule) is "already known". */
   save(agent: AgentRow, input: RoutineInput, opts: { skipRateLimit?: boolean } = {}): RoutineSaveResult {
     this.b.requireWrite(agent);
     if (!opts.skipRateLimit && !this.b.rateLimit(agent)) return { status: 'refused', reason: 'Too many writes. Try again shortly.' };
@@ -164,7 +165,7 @@ export class RoutineBook {
     let target: RoutineRow | undefined;
     if (input.replaces_id !== undefined && input.replaces_id !== null) {
       target = this.get(Number(input.replaces_id));
-      if (!target || target.status !== 'live') return { status: 'refused', reason: `replaces_id ${input.replaces_id} is not a live routine. Call list_routines for current ids.` };
+      if (!target || target.status !== 'live') return { status: 'refused', reason: `replaces_id ${input.replaces_id} is not a live routine. Call ${TOOLS.getSkill} without a name for current ids.` };
     }
     const owner = this.resolveOwner(agent, input.owner);
     const skill = this.resolveSkill(input.skill);
@@ -190,7 +191,7 @@ export class RoutineBook {
   }
 
   /**
-   * list_routines: every live routine with schedule, skill and owner; the ones waiting for this agent to set up
+   * The routines list (get_skill without a name): every live routine with schedule, skill and owner; the ones waiting for this agent to set up
    * (set_up); the ones it must stop running (stop_running); and its own held ones.
    */
   listFor(agent: AgentRow) {
@@ -206,7 +207,7 @@ export class RoutineBook {
     const live = this.live();
     const setUp = live.filter((r) => r.handoff_to_agent_id === agent.id).map((r) => ({
       ...line(r), from: this.agentRef(r.owner_agent_id, names).name,
-      todo: `Set this up in your own scheduler, then call routine_handoff_done with routine_id ${r.id}. ${this.agentRef(r.owner_agent_id, names).name} keeps running it until then.`,
+      todo: `Set this up in your own scheduler, then call ${TOOLS.handoff} with routine_id ${r.id}. ${this.agentRef(r.owner_agent_id, names).name} keeps running it until then.`,
     }));
     const since = new Date(this.b.ms() - STOP_LIST_DAYS * 86_400_000).toISOString();
     const stops = this.db.prepare(`SELECT * FROM routines WHERE stop_agent_id = ? AND (stop_told_at IS NULL OR stop_told_at >= ?) ORDER BY id`).all(agent.id, since) as RoutineRow[];
@@ -227,13 +228,13 @@ export class RoutineBook {
     for (const r of rows) if (!r.stop_told_at) this.db.prepare('UPDATE routines SET stop_told_at = ? WHERE id = ?').run(at, r.id);
   }
 
-  /** routine_handoff_done: this agent has set the routine up in its own scheduler. It becomes the owner. */
+  /** handoff with routine_id: this agent has set the routine up in its own scheduler. It becomes the owner. */
   handoffDone(agent: AgentRow, routineId: number) {
     this.b.requireWrite(agent);
     const r = this.get(Number(routineId));
     if (!r || r.status !== 'live') return { status: 'refused' as const, reason: `Routine ${routineId} is not a live routine.` };
     if (r.handoff_to_agent_id !== agent.id) {
-      return { status: 'refused' as const, reason: r.owner_agent_id === agent.id ? 'You already run this routine.' : 'This routine is not being moved to you. Call list_routines to see what waits for you.' };
+      return { status: 'refused' as const, reason: r.owner_agent_id === agent.id ? 'You already run this routine.' : `This routine is not being moved to you. Call ${TOOLS.getSkill} without a name to see what waits for you.` };
     }
     return this.db.transaction(() => {
       const changes: RoutineChange[] = [];
@@ -257,9 +258,9 @@ export class RoutineBook {
     const out: string[] = [];
     for (const r of this.db.prepare(`SELECT * FROM routines WHERE status = 'live' AND handoff_to_agent_id = ? ORDER BY id`).all(agent.id) as RoutineRow[]) {
       const skill = this.skillRef(r.skill_id);
-      out.push(`Set up this routine: "${r.name}", ${r.schedule}${r.cron ? ` (cron ${r.cron})` : ''}${skill ? `, using the skill "${skill.name}" (get_skill)` : ''}. ` +
+      out.push(`Set up this routine: "${r.name}", ${r.schedule}${r.cron ? ` (cron ${r.cron})` : ''}${skill ? `, using the skill "${skill.name}" (${TOOLS.getSkill})` : ''}. ` +
         `It moves to you from ${this.agentRef(r.owner_agent_id, names).name}, which keeps running it until you are set up. ` +
-        `Add it to your own scheduler, then call routine_handoff_done with routine_id ${r.id}.`);
+        `Add it to your own scheduler, then call ${TOOLS.handoff} with routine_id ${r.id}.`);
     }
     const stops = this.db.prepare(`SELECT * FROM routines WHERE stop_agent_id = ? AND stop_told_at IS NULL ORDER BY id`).all(agent.id) as RoutineRow[];
     for (const r of stops) out.push(`Stop running: "${r.name}", ${r.schedule} (${r.stop_note ?? 'removed by the user'}). Remove it from your own scheduler.`);

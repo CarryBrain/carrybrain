@@ -3,10 +3,13 @@
 //   C  #/more/import/files  drop AGENTS.md, CLAUDE.md, notes or SKILL.md; parsed here, in the browser
 //   B  "Before we save"     the server's dry run (POST /api/import/preview) grouped as New, Already known,
 //                           Needs a look and Skills; Save applies it (POST /api/import) as one event with one Undo.
+//   D  #/more/import/scan/<id>  what `carrybrain scan` found (spec 6.22; round-8 pick D): "Found on your computer",
+//                           a source filter and the tabs New / Already known / Needs a look. Same preview and save
+//                           routes as B, in batches of 500; the draft is deleted after Save or Cancel.
 
 import { api } from './api.js';
 import { COPY_PROMPT, LIMITS, parseFile, parsePaste } from './importparse.js';
-import { copyText, h, icon, plural, toast } from './ui.js';
+import { copyText, h, icon, mark, plural, toast } from './ui.js';
 
 /** Kept while the app is open, so Back (and switching between Paste and Files) never loses what was entered. */
 const state = { paste: '', files: [], seq: 0, known: null };
@@ -15,6 +18,7 @@ const state = { paste: '', files: [], seq: 0, known: null };
 const MAX_BODY_CHARS = 950_000;
 
 export async function renderImport(main, { rest }) {
+  if (rest[0] === 'scan' && rest[1]) return scanView(main, rest[1]);
   const mode = rest[0] === 'files' ? 'files' : 'paste';
   if (mode === 'files') filesView(main); else pasteView(main);
   return null;
@@ -308,18 +312,22 @@ export function resultLine(c) {
 
 function showDone(main, r, ctx) {
   const line = resultLine(r.counts);
-  const undo = r.event_id ? h('button', {
+  // A scan saves in batches (one event each): Undo takes back all of them, newest first.
+  const ids = r.event_ids ?? (r.event_id ? [r.event_id] : []);
+  const undoAll = async () => { for (const id of [...ids].reverse()) await api.undo(id); };
+  const undo = ids.length ? h('button', {
     type: 'button', class: 'btn btn-outline',
     onclick: async () => {
       undo.disabled = true;
       try {
-        await api.undo(r.event_id);
+        await undoAll();
         toast('Import undone. Nothing from it is left in your brain.');
         ctx.back();
       } catch (e) { toast(e.message, { error: true }); undo.disabled = false; }
     },
   }, 'Undo import') : null;
-  if (r.event_id) toast(line, { eventId: r.event_id, onUndone: ctx.back });
+  if (ids.length === 1) toast(line, { eventId: ids[0], onUndone: ctx.back });
+  else if (ids.length) toast(line, { undo: undoAll, onUndone: ctx.back });
   // The text is in the brain now; start the next import fresh.
   state.paste = '';
   state.files = [];
@@ -335,4 +343,202 @@ function showDone(main, r, ctx) {
         undo,
         h('a', { class: 'btn btn-quiet', href: '#/more/import', onclick: () => { if (location.hash === '#/more/import') pasteView(main); } }, 'Import more')))));
   main.querySelector('.import-title').focus();
+}
+
+// ---------------------------------------------------------------- D: found on your computer (carrybrain scan)
+
+/** The source filter: what each kind of file is called, and its mark. */
+export const SCAN_SOURCES = {
+  'claude-memory': { label: 'Claude Code memory', kind: 'claude_code' },
+  'claude-md': { label: 'CLAUDE.md', icon: 'file' },
+  'agents-md': { label: 'AGENTS.md', icon: 'file' },
+  cursor: { label: 'Cursor rules', kind: 'cursor' },
+  gemini: { label: 'GEMINI.md', kind: 'gemini' },
+  devin: { label: 'Devin rules', icon: 'file' },
+  copilot: { label: 'Copilot instructions', icon: 'file' },
+  cline: { label: 'Cline rules', icon: 'file' },
+  skills: { label: 'Skills', icon: 'layers' },
+};
+const BATCH = { items: LIMITS.items, skills: LIMITS.skills, chars: 900_000 };
+
+/**
+ * A draft's candidates, flat: facts and skills with their source. The same fact text twice is one candidate (it keeps
+ * the first file it came from), so batches never disagree about a duplicate.
+ */
+export function flattenDraft(draft) {
+  const facts = [];
+  const skills = [];
+  const seen = new Set();
+  for (const f of draft.files ?? []) {
+    const src = { kind: SCAN_SOURCES[f.kind] ? f.kind : 'claude-md', file: String(f.label ?? '').split('/').pop(), project: f.project ?? null };
+    for (const it of f.items ?? []) {
+      const key = String(it.text).toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      facts.push({ text: it.text, topic: it.topic, src });
+    }
+    for (const k of f.skills ?? []) skills.push({ skill: { name: k.name, description: k.description, body: k.body }, src: { ...src, kind: 'skills' } });
+  }
+  return { facts, skills };
+}
+
+/** Splits facts and skills into requests the server takes (500 facts, 50 skills, under 1 MB). */
+export function batches(facts, skills) {
+  const out = [];
+  let cur = { items: [], skills: [], chars: 0 };
+  const push = () => { if (cur.items.length || cur.skills.length) out.push(cur); cur = { items: [], skills: [], chars: 0 }; };
+  for (const f of facts) {
+    const c = JSON.stringify(f).length;
+    if (cur.items.length >= BATCH.items || cur.chars + c > BATCH.chars) push();
+    cur.items.push(f); cur.chars += c;
+  }
+  for (const s of skills) {
+    const c = JSON.stringify(s).length;
+    if (cur.skills.length >= BATCH.skills || cur.chars + c > BATCH.chars) push();
+    cur.skills.push(s); cur.chars += c;
+  }
+  push();
+  return out.map(({ items, skills: sk }) => ({ items, skills: sk }));
+}
+
+async function scanView(main, id) {
+  main.replaceChildren(h('div', { class: 'page import-page' }, h('p', { class: 'loading', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Opening what was found…')));
+  let draft;
+  try { draft = await api.importDraft(id); } catch (e) {
+    if (e.status !== 404) throw e;
+    main.replaceChildren(h('div', { class: 'page import-page' }, h('div', { class: 'import-panel import-done' },
+      h('h1', { class: 'import-title', tabindex: '-1' }, 'This scan is gone'),
+      h('p', { class: 'done-line' }, e.message),
+      h('p', { class: 'muted done-note' }, 'Run carrybrain scan again to find what your agents know.'),
+      h('div', { class: 'done-actions' }, h('a', { class: 'btn btn-main', href: '#/more' }, 'Back to More')))));
+    return null;
+  }
+  const { facts, skills } = flattenDraft(draft);
+  // The server's dry run, a batch at a time (it writes nothing).
+  const verdicts = [];
+  const skillVerdicts = [];
+  for (const b of batches(facts.map((f) => ({ text: f.text, topic: f.topic })), skills.map((s) => s.skill))) {
+    const r = await api.importPreview(b);
+    verdicts.push(...r.items);
+    skillVerdicts.push(...r.skills);
+  }
+  const rows = [
+    ...facts.map((f, i) => ({ ...verdicts[i], src: f.src, i, type: 'fact' })),
+    ...skills.map((s, i) => ({ ...skillVerdicts[i], src: s.src, i, type: 'skill', skill: s.skill })),
+  ];
+  const tabOf = (r) => {
+    if (r.type === 'skill') return r.verdict === 'duplicate' ? 'known' : r.verdict === 'refused' ? 'refused' : r.verdict === 'held' ? 'look' : 'new';
+    if (r.verdict === 'new') return 'new';
+    if (r.verdict === 'duplicate') return 'known';
+    if (r.verdict === 'held') return 'look';
+    return 'refused';
+  };
+  for (const r of rows) r.tab = tabOf(r);
+  // New facts are ticked; skills (instructions by nature) each need their own tick, as in the file import.
+  const sel = new Set(rows.filter((r) => r.tab === 'new' && r.type === 'fact').map((r) => `${r.type}:${r.i}`));
+  const keyOf = (r) => `${r.type}:${r.i}`;
+  const projects = new Set(draft.files.map((f) => f.project).filter(Boolean)).size;
+  const total = rows.length;
+  let filter = 'all';
+  let tab = 'new';
+
+  const side = h('nav', { class: 'scan-side', 'aria-label': 'Sources' });
+  const tabs = h('div', { class: 'scan-tabs', role: 'tablist', 'aria-label': 'What happens to each' });
+  const list = h('ul', { class: 'scan-list', id: 'scan-list', role: 'tabpanel' });
+  const foot = h('p', { class: 'fineprint scan-refused' });
+  const save = h('button', { type: 'button', class: 'btn btn-main scan-save' });
+  const err = h('p', { class: 'field-error', role: 'alert' });
+
+  const inFilter = (r) => filter === 'all' || r.src.kind === filter;
+  const srcIcon = (k) => { const s = SCAN_SOURCES[k] ?? SCAN_SOURCES['claude-md']; return s.kind ? mark(s.kind, s.label, 'xs') : icon(s.icon, 18); };
+
+  function paint() {
+    const counts = {};
+    for (const r of rows) counts[r.src.kind] = (counts[r.src.kind] ?? 0) + 1;
+    const opt = (k, label, n, ico) => h('button', {
+      type: 'button', class: `scan-src${filter === k ? ' is-on' : ''}`, 'aria-pressed': filter === k ? 'true' : 'false',
+      onclick: () => { filter = k; paint(); side.querySelector('.is-on')?.focus(); },
+    }, h('span', { class: 'scan-src-ico' }, ico), h('span', { class: 'scan-src-label' }, label), h('span', { class: 'scan-src-n' }, String(n)));
+    side.replaceChildren(opt('all', 'All sources', total, icon('all', 18)),
+      ...Object.keys(SCAN_SOURCES).filter((k) => counts[k]).map((k) => opt(k, SCAN_SOURCES[k].label, counts[k], srcIcon(k))));
+
+    const shown = rows.filter(inFilter);
+    const n = (t) => shown.filter((r) => r.tab === t).length;
+    const tabBtn = (t, label) => h('button', {
+      type: 'button', role: 'tab', class: `scan-tab${tab === t ? ' is-on' : ''}`, 'aria-selected': tab === t ? 'true' : 'false', 'aria-controls': 'scan-list',
+      onclick: () => { tab = t; paint(); tabs.querySelector('.is-on')?.focus(); },
+    }, label, h('span', { class: 'scan-tab-n' }, String(n(t))));
+    tabs.replaceChildren(tabBtn('new', 'New'), tabBtn('known', 'Already known'), tabBtn('look', 'Needs a look'));
+
+    const meta = (r) => h('span', { class: 'scan-meta' }, ` · ${r.type === 'skill' ? 'SKILL.md' : r.src.file}${r.src.project ? ` · ${r.src.project}` : ''}`);
+    const text = (r) => (r.type === 'skill' ? [h('span', { class: 'pv-skill-name' }, r.name || r.skill.name), h('span', { class: 'pv-badge' }, 'Skill')] : [r.text]);
+    const items = shown.filter((r) => r.tab === tab);
+    list.replaceChildren(...(items.length ? items.map((r) => {
+      if (tab === 'new') {
+        const id = `scan-${r.type}-${r.i}`;
+        return h('li', {}, h('label', { class: 'scan-row scan-check', for: id },
+          h('input', { type: 'checkbox', id, checked: sel.has(keyOf(r)), onchange: (e) => { if (e.currentTarget.checked) sel.add(keyOf(r)); else sel.delete(keyOf(r)); paintSave(); } }),
+          h('span', { class: 'scan-text' }, ...text(r), meta(r),
+            r.verdict === 'update' ? h('span', { class: 'pv-why' }, `New version of ${r.update_of.name}`) : null)));
+      }
+      const why = tab === 'known'
+        ? (r.duplicate_of?.status === 'held' ? 'Already waits for your OK' : r.type === 'skill' ? 'This skill is already live' : r.duplicate_of?.index !== undefined ? 'Same as another line here' : 'Will add as a source')
+        : r.conflict_with ? `Disagrees with: ${r.conflict_with.text}` : r.reason;
+      return h('li', {}, h('div', { class: 'scan-row' }, h('span', { class: 'scan-text' }, ...text(r), meta(r), why ? h('span', { class: 'pv-why' }, why) : null)));
+    }) : [h('li', { class: 'scan-empty muted' }, tab === 'new' ? 'Nothing new here.' : tab === 'known' ? 'Nothing your brain already knows.' : 'Nothing needs a look.')]));
+    const refused = shown.filter((r) => r.tab === 'refused').length;
+    foot.textContent = tab === 'look' && n('look') ? 'These are saved as waiting. You decide on each one at the top of the Brain page.'
+      : refused ? `${plural(refused, 'line')} won't be saved (secrets, CarryBrain markers or too long).` : '';
+    paintSave();
+  }
+
+  const chosen = () => rows.filter((r) => r.tab === 'new' && sel.has(keyOf(r)));
+  function paintSave() {
+    const nf = chosen().length;
+    const extra = rows.filter((r) => r.type === 'fact' && (r.tab === 'known' || r.tab === 'look')).length;
+    save.replaceChildren(nf ? `Save ${nf} to your brain` : extra ? 'Save to your brain' : 'Nothing to save');
+    save.disabled = !nf && !extra;
+  }
+
+  save.addEventListener('click', async () => {
+    err.textContent = '';
+    save.disabled = true;
+    save.replaceChildren(h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Saving…');
+    const pickFacts = rows.filter((r) => r.type === 'fact' && ((r.tab === 'new' && sel.has(keyOf(r))) || r.tab === 'known' || r.tab === 'look')).map((r) => ({ text: r.text, topic: r.topic }));
+    const pickSkills = rows.filter((r) => r.type === 'skill' && r.tab === 'new' && sel.has(keyOf(r))).map((r) => r.skill);
+    const sum = { saved: 0, known: 0, held: 0, refused: 0, skills_saved: 0, skills_held: 0, skills_known: 0, skills_refused: 0 };
+    const ids = [];
+    try {
+      for (const b of batches(pickFacts, pickSkills)) {
+        const r = await api.importApply(b);
+        for (const k of Object.keys(sum)) sum[k] += r.counts[k] ?? 0;
+        if (r.event_id) ids.push(r.event_id);
+      }
+      try { await api.deleteDraft(id); } catch { /* it expires anyway */ }
+      showDone(main, { counts: sum, event_ids: ids }, { back: () => { location.hash = '#/more'; } });
+    } catch (e) {
+      err.textContent = ids.length ? `${e.message} Part of it was saved; Undo on the next screen takes it back.` : e.message;
+      paintSave();
+    }
+  });
+
+  const cancel = h('button', {
+    type: 'button', class: 'btn btn-quiet',
+    onclick: async () => {
+      cancel.disabled = true;
+      try { await api.deleteDraft(id); } catch { /* it expires anyway */ }
+      toast('Cancelled. Nothing was saved, and the scan is gone from CarryBrain.');
+      location.hash = '#/more';
+    },
+  }, 'Cancel');
+
+  paint();
+  main.replaceChildren(h('div', { class: 'page scan-page' },
+    h('div', { class: 'scan-head' },
+      h('h1', { class: 'scan-title', tabindex: '-1' }, 'Found on your computer'),
+      h('p', { class: 'scan-sub' }, `${plural(total, 'thing')}${projects ? ` from ${plural(projects, 'project')}` : ''}. Nothing is saved until you say so.`)),
+    h('div', { class: 'scan-grid' }, side, h('div', { class: 'scan-main' }, tabs, list, foot)),
+    h('div', { class: 'scan-foot' }, err, save, cancel)));
+  main.querySelector('.scan-title').focus();
+  return null;
 }

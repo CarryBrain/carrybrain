@@ -83,6 +83,9 @@ export class AccountStore {
   async deleteUser(userId: string): Promise<void> {
     await this.db.batch([
       ['DELETE FROM legacy_tokens WHERE brain_id = (SELECT brain_id FROM users WHERE id = ?)', userId],
+      // Codes this account approved but no CLI collected yet: gone too, so none can make a key in a brain id given
+      // out again later (the founder's "me" goes to the next founder account).
+      ['DELETE FROM device_codes WHERE brain_id = (SELECT brain_id FROM users WHERE id = ?)', userId],
       ['DELETE FROM identities WHERE user_id = ?', userId],
       ['DELETE FROM password_credentials WHERE user_id = ?', userId],
       ['DELETE FROM email_tokens WHERE user_id = ?', userId],

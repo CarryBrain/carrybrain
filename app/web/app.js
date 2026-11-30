@@ -5,6 +5,7 @@ import { api, setRestoringHandler, setUnauthorizedHandler, setUnverifiedHandler 
 import { h, errorBox, toast } from './ui.js';
 import { renderBrain } from './brain.js';
 import { renderConnect } from './connect.js';
+import { renderDevice } from './device.js';
 import { renderMore } from './more.js';
 import { renderSkills } from './skills.js';
 import { renderRoutines } from './routines.js';
@@ -23,6 +24,21 @@ const navs = createNavigator();
 
 const hosted = () => session.mode === 'hosted';
 
+// #/device (carrybrain login's approve page) asked for while signed out (hosted): sign in first, then come back.
+// Only this one hash is ever kept, never anything a link put there (no code: it is always typed by hand).
+const RETURN_KEY = 'cb-return-to';
+const DEVICE_HASH = /^#\/device$/;
+function rememberReturn() {
+  try { sessionStorage.setItem(RETURN_KEY, '#/device'); } catch { /* storage off: they come back by hand */ }
+}
+function takeReturn() {
+  try {
+    const h = sessionStorage.getItem(RETURN_KEY);
+    sessionStorage.removeItem(RETURN_KEY);
+    return h && DEVICE_HASH.test(h) ? h : null;
+  } catch { return null; }
+}
+
 /** Hosted: go to a hash, rendering even when it is already the current one. replace: keep it out of history. */
 function go(hash, { replace = true } = {}) {
   if (location.hash === hash) { render(); return; }
@@ -35,7 +51,7 @@ function enterApp(user, { welcome } = {}) {
   session.user = user;
   if (!user?.email_verified) { go('#/check-email'); return; }
   refreshBanner();
-  go('#/brain');
+  go(takeReturn() ?? '#/brain');
   if (welcome) toast(welcome);
 }
 
@@ -54,6 +70,12 @@ async function render() {
   let { screen, rest, params } = parseHash(location.hash);
 
   if (hosted()) {
+    if (screen === 'device' && !(session.authenticated && session.user?.email_verified)) rememberReturn();
+    if (session.authenticated && session.user?.email_verified && screen !== 'device') {
+      // Back from Google or GitHub (they land on #/): finish what the visitor came for.
+      const back = takeReturn();
+      if (back) { go(back); return; }
+    }
     const target = authGate({ authenticated: session.authenticated, verified: !!session.user?.email_verified }, screen, { emptyHash: !location.hash || location.hash === '#' });
     if (target) {
       history.replaceState(null, '', `${location.pathname}#/${target}`);
@@ -78,6 +100,18 @@ async function render() {
     ? { params, focusAccount: true, onSignedOut: signedOut, onDeleted }
     : { params: null, focusAccount: false, onSignedOut: signedOut, onDeleted };
   if (screen === 'account') screen = 'more';
+  if (screen === 'device') {
+    // carrybrain login's approve page: no tab is current.
+    for (const a of topbar.querySelectorAll('.tab')) { a.classList.remove('is-active'); a.removeAttribute('aria-current'); }
+    topbar.hidden = false;
+    document.body.dataset.screen = 'device';
+    const done = await runView({
+      token, host: main, root: h('div', { class: 'view-root' }), view: renderDevice, ctx: { rest, params, session },
+      onError: (e, root) => { if (e.status !== 401) root.replaceChildren(h('div', { class: 'page' }, errorBox(e.message, render))); },
+    });
+    if (token.isCurrent()) cleanup = done;
+    return;
+  }
   // Skills and Routines live under the Brain tab (sidebar rows below the topics).
   const tab = ['brain', 'connect', 'more'].includes(screen) ? screen : 'brain';
   const section = ['skills', 'routines'].includes(screen) ? screen : null;

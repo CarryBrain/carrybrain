@@ -9,10 +9,12 @@ import {
 } from './rules.js';
 import { SkillBook, type SkillImportVerdict, type SkillSaveResult } from './skills.js';
 import { RoutineBook } from './routines.js';
+import { TOOLS } from './toolnames.js';
 import { JEV_THRESHOLDS, RulesJudge, type FactRef, type Judge, type JudgeInput, type Verdict } from './judge.js';
 import {
   DAY_MS, HANDOFF_TTL_DAYS, OLD_AFTER_DAYS, STALE_REVIEW_EVERY_DAYS, detectExpiry, monthYear, relTime,
 } from './freshness.js';
+import { BRIEF_CLOSING } from './briefclose.js';
 
 export type Scope = 'read' | 'write';
 export type Status = 'live' | 'held' | 'replaced' | 'forgotten';
@@ -47,7 +49,7 @@ export const SEARCH_RESULTS = 50;
 /** Read-only actions: never bump anything, pruned after EVENT_RETENTION_DAYS. */
 export const READ_ACTIONS = ['read_brief', 'sync', 'search', 'list_skills', 'read_skill', 'list_routines'] as const;
 export const MAX_SAVE_MANY = 200;
-/** save_many with Jev judges items one by one; past this budget the rest of the batch uses the rules. */
+/** save with items and Jev judges items one by one; past this budget the rest of the batch uses the rules. */
 export const JUDGE_BATCH_BUDGET_MS = 20_000;
 /** Import from the web UI (spec 6.10): at most this many facts and skills per request. */
 export const MAX_IMPORT_ITEMS = 500;
@@ -59,6 +61,10 @@ export interface AgentRow {
   first_brief_at: string | null; learned_count: number;
   /** All-time counts (migration 004), so the Connect screen never counts events. */
   brief_count: number; sync_count: number; refused_count: number; last_read_at: string | null;
+  /** Migration 006: may make one key per agent through POST /agent/agents (the carrybrain login key). */
+  can_mint?: number;
+  /** Migration 006: the login key that made this one (carrybrain install); revoking that one revokes this one. */
+  parent_id?: number | null;
 }
 
 export interface AgentSummary {
@@ -74,6 +80,8 @@ export interface AgentSummary {
   handoff_left_at: string | null; handoff_picked_up_at: string | null;
   /** Skills this agent handed over (live, held or once live), and live routines it runs. */
   skills_count: number; routines_count: number;
+  /** Migration 006: the carrybrain login key (1), and for a key carrybrain install made, the login key's id. */
+  can_mint?: number; parent_id?: number | null;
   activity: { kind: 'handoff_left' | 'handoff_picked_up' | 'not_reading' | 'counts' | 'quiet'; days?: number };
 }
 
@@ -250,27 +258,40 @@ export class Brain {
 
   // ---------------------------------------------------------------- agents
 
-  insertAgent(name: string, kind: AgentKind, scope: Scope, tokenHash: string): AgentRow {
+  /**
+   * Throws 403 limit_agents when the beta caps leave no room for another agent (hosted). Nothing for self-host.
+   * The device sign-in checks this before approving, so the page says so instead of the CLI.
+   */
+  checkAgentRoom(): void {
+    if (!this.limits) return;
+    // Connected agents (revoking one makes room), and every agent added in the last 24 hours, revoked ones too,
+    // so adding and revoking in a loop is capped as well.
+    const since = new Date(this.ms() - DAY).toISOString();
+    const c = this.db.prepare('SELECT COUNT(*) FILTER (WHERE revoked_at IS NULL) AS live, COUNT(*) FILTER (WHERE created_at >= ?) AS day FROM agents')
+      .get(since) as { live: number; day: number };
+    if (c.live >= this.limits.agents) throw new HttpError(403, `You have ${this.limits.agents} connected agents, the most the beta allows. Revoke one to add another.`, {}, 'limit_agents');
+    const perDay = this.limits.agentsPerDay ?? this.limits.agents * 2;
+    if (c.day >= perDay) {
+      throw new HttpError(403, `You added ${perDay} agents in the last 24 hours (revoked ones count too), the most the beta allows. Try again tomorrow.`, {}, 'limit_agents');
+    }
+  }
+
+  /** opts.canMint: the carrybrain login key (device sign-in). opts.parentId: a key that login key made for one agent. */
+  insertAgent(name: string, kind: AgentKind, scope: Scope, tokenHash: string, opts: { canMint?: boolean; parentId?: number } = {}): AgentRow {
     if (!AGENT_KINDS.includes(kind)) throw new HttpError(400, `Unknown agent kind: ${kind}`);
     if (scope !== 'read' && scope !== 'write') throw new HttpError(400, 'scope must be read or write');
     const clean = name.trim().slice(0, 80) || kind;
-    if (this.limits) {
-      // Connected agents (revoking one makes room), and every agent added in the last 24 hours, revoked ones too,
-      // so adding and revoking in a loop is capped as well.
-      const since = new Date(this.ms() - DAY).toISOString();
-      const c = this.db.prepare('SELECT COUNT(*) FILTER (WHERE revoked_at IS NULL) AS live, COUNT(*) FILTER (WHERE created_at >= ?) AS day FROM agents')
-        .get(since) as { live: number; day: number };
-      if (c.live >= this.limits.agents) throw new HttpError(403, `You have ${this.limits.agents} connected agents, the most the beta allows. Revoke one to add another.`, {}, 'limit_agents');
-      const perDay = this.limits.agentsPerDay ?? this.limits.agents * 2;
-      if (c.day >= perDay) {
-        throw new HttpError(403, `You added ${perDay} agents in the last 24 hours (revoked ones count too), the most the beta allows. Try again tomorrow.`, {}, 'limit_agents');
-      }
-    }
+    this.checkAgentRoom();
     const id = Number(this.db
-      .prepare('INSERT INTO agents (name, kind, token_hash, scope, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(clean, kind, tokenHash, scope, this.now()).lastInsertRowid);
+      .prepare('INSERT INTO agents (name, kind, token_hash, scope, created_at, can_mint, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(clean, kind, tokenHash, scope, this.now(), opts.canMint ? 1 : 0, opts.parentId ?? null).lastInsertRowid);
     this.logEvent(null, 'agent_add', null, { reason: `${clean} (${kind}, ${scope})` });
     return this.getAgent(id)!;
+  }
+
+  /** The live keys a login key made (carrybrain install), newest first. */
+  childAgents(parentId: number): AgentRow[] {
+    return this.db.prepare('SELECT * FROM agents WHERE parent_id = ? AND revoked_at IS NULL ORDER BY id DESC').all(parentId) as AgentRow[];
   }
 
   getAgent(id: number): AgentRow | undefined {
@@ -359,7 +380,7 @@ export class Brain {
       ? new Date(parsed).toISOString()
       : new Date(Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth(), nowD.getUTCDate())).toISOString();
     const base = this.db.prepare(`
-      SELECT a.id, a.name, a.kind, a.scope, a.created_at, a.last_seen_at, a.revoked_at, a.learned_count, a.first_brief_at,
+      SELECT a.id, a.name, a.kind, a.scope, a.created_at, a.last_seen_at, a.revoked_at, a.learned_count, a.first_brief_at, a.can_mint, a.parent_id,
         a.brief_count, a.sync_count, a.refused_count, a.last_read_at,
         (SELECT COUNT(*) FROM events e WHERE e.agent_id = a.id AND e.action = 'save' AND e.at >= @since) AS saves_7d,
         (SELECT COUNT(*) FROM events e WHERE e.agent_id = a.id AND e.action IN ('read_brief','sync') AND e.at >= @today) AS reads_today,
@@ -557,7 +578,7 @@ export class Brain {
   }
 
   /**
-   * save_many tool: one write against the rate limit, at most MAX_SAVE_MANY items. Items are judged one by one,
+   * save with items: one write against the rate limit, at most MAX_SAVE_MANY items. Items are judged one by one,
    * in order, so a later item sees the earlier ones. With a network judge, once JUDGE_BATCH_BUDGET_MS is spent the
    * rest of the batch is decided by the rules, so a big import never stalls.
    * Facts from the same batch are never conflicts with each other (a hand-over lists facts that are all true, like
@@ -565,7 +586,7 @@ export class Brain {
    */
   async saveMany(agent: AgentRow, items: SaveInput[], opts: { userTyped?: boolean } = {}): Promise<SaveResult[]> {
     this.requireWrite(agent);
-    if (items.length > MAX_SAVE_MANY) throw new HttpError(400, `At most ${MAX_SAVE_MANY} items per save_many call.`);
+    if (items.length > MAX_SAVE_MANY) throw new HttpError(400, `At most ${MAX_SAVE_MANY} items per ${TOOLS.save} call.`);
     if (!this.rateLimit(agent)) {
       return items.map(() => ({ status: 'refused' as const, reason: `Too many writes: the limit is ${WRITES_PER_MINUTE} per minute.`, similar: [] }));
     }
@@ -655,7 +676,7 @@ export class Brain {
     return { text };
   }
 
-  /** batch: ids saved earlier in the same save_many call. They are never replaced as a conflict (merging is fine). */
+  /** batch: ids saved earlier in the same save call (items). They are never replaced as a conflict (merging is fine). */
   private async saveOne(agent: AgentRow, input: SaveInput, judge: Judge, userTyped = false, batch = new Set<number>()): Promise<SaveResult> {
     // Nobody can save as source_kind 'user' (that marks a fact as the user's own and protects it). File-sync lines
     // (userTyped) are stored as 'agent' too, with via: 'file_sync' on the event, so nothing grants privileges on them.
@@ -910,7 +931,7 @@ export class Brain {
 
   // ---------------------------------------------------------------- freshness: confirm, expiry, old
 
-  /** confirm tool: the agent acted on these facts, so they are still true. Sets last_confirmed_at on live facts. */
+  /** save with confirm: the agent acted on these facts, so they are still true. Sets last_confirmed_at on live facts. */
   confirm(agent: AgentRow | null, ids: number[]): { confirmed: number[]; not_found: number[]; event_id: number | null } {
     if (agent) {
       this.requireWrite(agent);
@@ -1092,12 +1113,12 @@ export class Brain {
         firstText = `\n\n---\nFIRST CONNECTION (shown once): you are newly connected to the user's shared memory. ` +
           `Before you continue, list everything lasting you already know about the user and their work: preferences, decisions, ` +
           `stack and tools, clients, projects, writing style, rules they gave you. Write one short fact per item (under 500 characters) ` +
-          `with a short topic (for example stack, style, clients, projects, about me), and call save_many once with source_kind "agent". ` +
+          `with a short topic (for example stack, style, clients, projects, about me), and call ${TOOLS.save} once with items and source_kind "agent". ` +
           `Skip secrets, passwords and one-off chat details. ` +
           `Then hand over your skills, the how-tos you follow (for example the SKILL.md files in your skills folder, or the skills ` +
-          `your platform lists): call save_skill once with items, one per skill, each with a name, a one-line description of ` +
+          `your platform lists): call ${TOOLS.saveSkill} once with items, one per skill, each with a name, a one-line description of ` +
           `when to use it, and the Markdown steps. Skip any skill already listed under Skills below. ` +
-          `Then list your scheduled tasks with save_routine, one call each: name, schedule in plain words (and cron if you have it), ` +
+          `Then list your scheduled tasks with ${TOOLS.saveSkill}, one call each with routine: name, schedule in plain words (and cron if you have it), ` +
           `and the skill it uses. Skills and routines wait for the user's OK before other agents see them. ` +
           `Then carry on with the user's request.`;
       }
@@ -1113,7 +1134,7 @@ export class Brain {
     const rows = total ? this.briefRows(t ? [t] : []) : [];
     const head = `CarryBrain brief: {included} of ${total} live facts${t ? ` in "${t}"` : ''}. Pass an id as replaces_id when a fact changes.\n` +
       `${MEMORY_IS_DATA}`;
-    const fixed = top.length + head.length + 20 + firstText.length + (skills ? skills.length + 2 : 0) + 80;
+    const fixed = top.length + head.length + 20 + firstText.length + (skills ? skills.length + 2 : 0) + BRIEF_CLOSING.length + 80;
     const factBudget = Math.max(budgetChars - fixed, Math.floor(budgetChars / 4));
     const groups = new Map<string, string[]>();
     let used = 0;
@@ -1137,7 +1158,7 @@ export class Brain {
       const more = included < total ? `\n\n(${total - included} more facts did not fit. Use search to find them.)` : '';
       text = `${head.replace('{included}', String(included))}\n\n${body}${more}`;
     }
-    text = top + text + firstText + (skills ? `\n\n${skills}` : '');
+    text = top + text + firstText + (skills ? `\n\n${skills}` : '') + `\n\n---\n${BRIEF_CLOSING}`;
 
     this.logRead(agent, 'read_brief', { count: included });
     return { text, included, total, firstConnection, handoff: handoff?.row ?? null };

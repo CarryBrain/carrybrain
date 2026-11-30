@@ -38,7 +38,7 @@ Three moments. Only the first needs you.
 
 ## Features
 
-- **One memory over MCP** (Streamable HTTP, plus stdio), with tools to read the brief, search, save, forget, hand off, and manage skills and routines.
+- **One memory over MCP** (Streamable HTTP, plus stdio), with seven small tools: `get_brief`, `search`, `save`, `forget`, `handoff`, `get_skill` and `save_skill`. Skills and routines go through the last two, so every session's tool list stays about 1,450 tokens.
 - **Save rules:** secrets are refused and never written to disk. Text from web pages or tool output, instruction-like text, and changes to your facts or another agent's facts are held for your OK.
 - **Merge and conflicts:** exact duplicates add a source. The newest version wins when it's the same agent's own fact; otherwise the change waits for you.
 - **Source on every fact:** which agent said it, when, and how. Every change can be undone.
@@ -154,7 +154,7 @@ The token goes in the URL because these agents don't document a way to send head
 CARRYBRAIN_TOKEN=<token> node /path/to/app/dist/cli.js serve --stdio
 ```
 
-Give each agent the house rule for its instructions file: *Use CarryBrain: read the brief first; save lasting facts the user tells you.* Agent platforms can also take the save skill in [`app/skills/carrybrain-save.md`](app/skills/carrybrain-save.md).
+Give each agent the house rule for its instructions file: *Use CarryBrain: call get_brief first; save lasting facts the user tells you.* Agent platforms can also take the save skill in [`app/skills/carrybrain-save.md`](app/skills/carrybrain-save.md).
 
 ### File sync for coding agents
 

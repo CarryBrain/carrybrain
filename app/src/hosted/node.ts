@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { openDb } from '../db.js';
 import { asyncSql } from '../sql.js';
-import { createHandler, requireHttps, securityHeaders, withHeaders, type AppHandler } from '../app.js';
+import { createHandler, readJson, requireHttps, securityHeaders, withHeaders, type AppHandler } from '../app.js';
 import type { RestoreService } from '../restore.js';
 import { trustedSessionAuth } from '../auth.js';
 import { HOSTED_LIMITS } from '../brain.js';
@@ -17,6 +17,8 @@ import { Accounts, TokenBucket, hostedConfigFromEnv, type BrainProvisioner, type
 import { AccountStore } from './store.js';
 import { NO_MAILER, mailerFromEnv, type Mailer } from './mailer.js';
 import { forBrain, hostedFront, turnstileCsp } from './front.js';
+import { DeviceFlow, isDevicePath, tenancyMint } from '../device.js';
+import { HttpError } from '../errors.js';
 
 export interface NodeHostedOptions {
   publicUrl: string;
@@ -37,7 +39,7 @@ function metaSecret(tenancy: Tenancy, key: string): string {
   return v;
 }
 
-export interface NodeHosted { handler: AppHandler; accounts: Accounts; store: AccountStore }
+export interface NodeHosted { handler: AppHandler; accounts: Accounts; store: AccountStore; device: DeviceFlow }
 
 export function createNodeHosted(tenancy: Tenancy, opts: NodeHostedOptions): NodeHosted {
   const env = { ...(opts.env ?? process.env) };
@@ -66,6 +68,19 @@ export function createNodeHosted(tenancy: Tenancy, opts: NodeHostedOptions): Nod
   const hashGate = new TokenBucket(cfg.hashesPerSecond, cfg.hashesPerSecond * 2, opts.now);
   const accounts = new Accounts(cfg, { store, mailer: mailer ?? NO_MAILER, brains, fetch: opts.fetch, now: opts.now, hashGate });
 
+  // The CLI's device sign-in (src/device.ts): codes in the directory, found without knowing the brain. The front
+  // answers /agent/device/*; the brains answer /api/device/* for their signed-in owner. An approved code makes its
+  // agent only while the approver's account is still enabled and verified.
+  const toBrain = tenancyMint(tenancy);
+  const device = new DeviceFlow(store.db, {
+    key: cfg.sessionSecret, publicUrl: cfg.publicUrl, now: opts.now,
+    mint: async (brainId, input) => {
+      const u = await store.userByBrainId(brainId);
+      if (!u || u.disabled_at || !u.email_verified_at) throw new HttpError(403, "That account can't connect agents now.", {}, 'access_denied');
+      return toBrain(brainId, input);
+    },
+  });
+
   // One brain handler per brain id: each trusts the front's session header for its own brain only.
   const handlers = new Map<string, AppHandler>();
   const brainHandler = (brainId: string) => {
@@ -73,7 +88,7 @@ export function createNodeHosted(tenancy: Tenancy, opts: NodeHostedOptions): Nod
     if (!h) {
       h = createHandler(
         { mode: 'hosted', publicUrl: cfg.publicUrl, adminPassword: undefined, loopback: false },
-        { tenancy, sessionSecret: cfg.sessionSecret, uiAuth: trustedSessionAuth(brainId), cliCommand: opts.cliCommand ?? null, restore: opts.restore },
+        { tenancy, sessionSecret: cfg.sessionSecret, uiAuth: trustedSessionAuth(brainId), cliCommand: opts.cliCommand ?? null, restore: opts.restore, device },
       );
       handlers.set(brainId, h);
     }
@@ -89,6 +104,7 @@ export function createNodeHosted(tenancy: Tenancy, opts: NodeHostedOptions): Nod
     const headers = turnstileCsp(securityHeaders(cfg.publicUrl, info.scheme), !!cfg.turnstile);
     const insecure = requireHttps(req.method, url.pathname + url.search, cfg.publicUrl, info.scheme);
     if (insecure) return withHeaders(insecure, headers);
+    if (isDevicePath(url.pathname)) return withHeaders((await device.handleAgent(req, url.pathname, info.clientIp, (q, max) => readJson(q, max)))!, headers);
     const d = await hostedFront(req, url, accounts.sessions);
     if (d.kind === 'accounts') return withHeaders(await accounts.handle(req, info), headers);
     if (d.kind === 'refuse') return withHeaders(d.response, headers);
@@ -97,5 +113,5 @@ export function createNodeHosted(tenancy: Tenancy, opts: NodeHostedOptions): Nod
     if (d.renew) res.headers.append('Set-Cookie', d.renew);
     return res;
   };
-  return { handler, accounts, store };
+  return { handler, accounts, store, device };
 }

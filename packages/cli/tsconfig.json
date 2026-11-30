@@ -8,5 +8,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src", "../../app/src/sync.ts", "../../app/src/freshness.ts"]
+  "include": ["src", "../../app/src/sync.ts", "../../app/src/freshness.ts", "../../app/src/clientcli.ts"]
 }

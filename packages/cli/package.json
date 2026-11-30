@@ -1,7 +1,7 @@
 {
   "name": "@carrybrain/cli",
   "version": "0.1.0",
-  "description": "Keep AGENTS.md and CLAUDE.md in sync with your CarryBrain (hosted or self-hosted).",
+  "description": "Connect your agents to CarryBrain (hosted or self-hosted): install, scan, and AGENTS.md / CLAUDE.md sync.",
   "license": "AGPL-3.0-only",
   "type": "module",
   "homepage": "https://carrybrain.com",
@@ -27,7 +27,8 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test": "node build.mjs && node --test test/cli.test.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

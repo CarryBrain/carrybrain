@@ -13,7 +13,8 @@ import { buildMcpServer } from './mcp.js';
 import { createApp } from './server.js';
 import { buildSnippets, snippetClientFor } from './snippets.js';
 import { SELF_HOST_USER, Tenancy } from './tenancy.js';
-import { DEFAULT_INTERVAL_S, baseUrl, fetchBrief, resolveSettings, runImportSkills, runSync, watchSync, writeLogin } from './sync.js';
+import { CLIENT_HELP, runClientCommand } from './clientcli.js';
+import { DEFAULT_INTERVAL_S, resolveSettings, runImportSkills, runSync, watchSync } from './sync.js';
 
 const HELP = `carrybrain: one brain, shared by every agent you connect.
 
@@ -33,7 +34,6 @@ const HELP = `carrybrain: one brain, shared by every agent you connect.
     Stop the server first, or use the web UI (POST /api/restore), which restores while it runs.
 
   File sync (talks to a running server with an agent token; works for local and hosted):
-  carrybrain login --url URL --token T  Save the token in ~/.config/carrybrain/config.json (chmod 600)
   carrybrain sync                     Write the brief into AGENTS.md and CLAUDE.md, between the
                                       <!-- carrybrain:start --> / <!-- carrybrain:end --> markers
   carrybrain sync --watch [--interval S]  Keep the block current (polls every 120s, less often while idle)
@@ -50,6 +50,8 @@ const HELP = `carrybrain: one brain, shared by every agent you connect.
                                       you ran this). To import without the wait, use More → Import in the web UI.
                                       Same --url / --token as sync.
 
+${CLIENT_HELP}
+
   Options: --user <id> (default "me"; hosted operators only)
   Env: DATA_DIR, ADMIN_PASSWORD, PORT, HOST, PUBLIC_URL, CARRYBRAIN_MODE`;
 
@@ -61,25 +63,13 @@ function flag(args: string[], name: string): string | undefined {
 async function main(argv: string[]) {
   const [cmd, sub, ...rest] = argv;
   const args = argv.slice(1);
+  // install, uninstall, status, brief --hook, scan (spec 6.21, 6.22): client commands, no database.
+  const client = cmd ? await runClientCommand(cmd, args) : null;
+  if (client !== null) { process.exitCode = client; return; }
   const cfg = loadConfig();
   const userId = flag(args, 'user') ?? SELF_HOST_USER;
 
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') return console.log(HELP);
-
-  if (cmd === 'login') {
-    const url = flag(args, 'url') ?? process.env.CARRYBRAIN_URL;
-    const token = flag(args, 'token') ?? process.env.CARRYBRAIN_TOKEN;
-    if (!url || !token) { console.error('Usage: carrybrain login --url <server address> --token <agent token>'); process.exitCode = 1; return; }
-    try {
-      const brief = await fetchBrief({ url: baseUrl(url), token, topics: [] });
-      const path = writeLogin(url, token);
-      console.log(`Signed in to ${baseUrl(url)} as agent "${brief?.agent?.name ?? '?'}" (${brief?.agent?.scope ?? '?'}). Token saved in ${path} (chmod 600).`);
-    } catch (e) {
-      console.error(`carrybrain: ${(e as Error).message}`);
-      process.exitCode = 1;
-    }
-    return;
-  }
 
   if (cmd === 'sync') {
     try {

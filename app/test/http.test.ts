@@ -81,7 +81,7 @@ describe('REST + MCP', () => {
     const a = await mcp({ token: tokenA });
     expect(a.getInstructions()).toMatch(/Call get_brief at the start of every session/);
     const tools = (await a.listTools()).tools.map((t) => t.name).sort();
-    expect(tools).toEqual(['confirm', 'forget', 'get_brief', 'get_skill', 'handoff', 'list_routines', 'list_skills', 'routine_handoff_done', 'save', 'save_many', 'save_routine', 'save_skill', 'search']);
+    expect(tools).toEqual(['forget', 'get_brief', 'get_skill', 'handoff', 'save', 'save_skill', 'search']);
     const saved = JSON.parse(text(await a.callTool({ name: 'save', arguments: { text: 'Reports in EUR', topic: 'style', source_kind: 'user' } })));
     expect(saved.status).toBe('saved');
     await a.close();
@@ -318,7 +318,7 @@ describe('finding 2: login limits and password length', () => {
 });
 
 describe('finding 4: MCP source_kind', () => {
-  it('the save tools offer agent | web | tool_output, and "user" is stored as agent', async () => {
+  it('the save tool (one and items) offers agent | web | tool_output, and "user" is stored as agent', async () => {
     const app = await startApp({ adminPassword: undefined, publicUrl: 'http://localhost:7411' });
     try {
       const { token } = app.tenancy.createAgent('me', { name: 'Bot', kind: 'other' });
@@ -327,11 +327,10 @@ describe('finding 4: MCP source_kind', () => {
       await client.connect(transport);
       const tools = (await client.listTools()).tools;
       const save = tools.find((x) => x.name === 'save')!.inputSchema.properties as any;
-      const many = tools.find((x) => x.name === 'save_many')!.inputSchema.properties as any;
       expect(save.source_kind.enum).toEqual(['agent', 'tool_output', 'web']);
-      expect(many.items.items.properties.source_kind.enum).toEqual(['agent', 'tool_output', 'web']);
+      expect(save.items.items.properties.source_kind.enum).toEqual(['agent', 'tool_output', 'web']);
       const one = JSON.parse(text(await client.callTool({ name: 'save', arguments: { text: 'Uses pnpm', topic: 'stack', source_kind: 'user' } })));
-      const batch = JSON.parse(text(await client.callTool({ name: 'save_many', arguments: { items: [{ text: 'Uses Vite', topic: 'stack', source_kind: 'user' }] } })));
+      const batch = JSON.parse(text(await client.callTool({ name: 'save', arguments: { items: [{ text: 'Uses Vite', topic: 'stack', source_kind: 'user' }] } })));
       await client.close();
       const brain = app.tenancy.openBrain('me');
       expect(brain.getFact(one.id)!.source_kind).toBe('agent');

@@ -1,35 +1,261 @@
-// Connect screen: the agents sharing the brain (cards), and the three-step connect flow.
+// Connect (spec 6.21; round-8 picks B, then A):
+//   #/connect              B: "Connect an agent", one `carrybrain install` command, a row per agent with a pill:
+//                          Reads every session (a session-start hook read the brief), Reads when asked, Not connected.
+//   #/connect/<agent>      A: one agent: `carrybrain install <agent>`, two checks, "Waiting for the first session…"
+//                          until the server sees a hook read, then "Connected · read your brain at session start".
+//   #/connect/new[/<kind>] Other ways to connect: the manual flow (address, snippet, house rule, file sync).
 
 import { api } from './api.js';
 import { CLIENTS, ago, copyText, h, icon, loading, mark, plural, toast } from './ui.js';
 
+/** The rows of page B. hook: `carrybrain install <id>` adds a session-start hook. prompt: reads only when asked. */
+export const ROWS = [
+  { id: 'claude-code', kind: 'claude_code', name: 'Claude Code', hook: true },
+  { id: 'codex', kind: 'codex', name: 'Codex', hook: true, note: 'Codex asks you to trust a new hook once: start Codex and run /hooks.' },
+  { id: 'cursor', kind: 'cursor', name: 'Cursor', hook: true, note: 'Using cursor-agent in a terminal? Also run carrybrain install cursor --project in each repo.' },
+  { id: 'grok', kind: 'grok_bot', name: 'Grok Bot', prompt: true },
+  // OpenBot runs Codex and Claude Code on this computer as teammates, with their own setup (src/install.ts
+  // openbotSteps). Its hook reads are told apart by OPENBOT_AGENT_PROCESS, so "Reads every session" is only shown
+  // once a session OpenBot started has read the brain.
+  {
+    id: 'openbot', kind: 'openbot', name: 'OpenBot', hook: true, via: ['claude-code', 'codex'], rule: true,
+    lede: 'OpenBot runs Codex and Claude Code on this computer as teammates. They use their own setup, so this connects those two and gives you a line for each teammate.',
+    checks: ['Connects Codex and Claude Code, which OpenBot runs', "Gives you a line for each teammate's instructions"],
+    note: 'Claude Code teammates read your setup only with "Use my Claude Code setup" on in OpenBot. To let them save, also add CarryBrain under Connectors and MCP servers in OpenBot (Other ways to connect).',
+    waiting: 'Waiting for a session OpenBot starts…',
+  },
+];
+/** Shown once something of theirs is connected or has read through a hook. */
+export const MORE_ROWS = [
+  { id: 'gemini', kind: 'gemini', name: 'Gemini CLI', hook: true },
+  { id: 'vscode', kind: 'vscode', name: 'VS Code Copilot', hook: true, note: 'Add the CarryBrain MCP server in VS Code too (Other ways to connect).' },
+];
+const PROMPT_KINDS = ['grok_bot', 'claude_ai', 'chatgpt', 'perplexity'];
+
+const live = (agents) => agents.filter((a) => !a.revoked_at);
+
+/**
+ * A row's pill. green: a live agent's session-start hook read the brief for this client. amber: connected without a
+ * hook, or an agent that reads only when asked. Else not connected.
+ */
+export function rowStatus(row, agents, hooks = []) {
+  const ids = new Set(live(agents).map((a) => a.id));
+  const reads = hooks.filter((x) => x.client === row.id && ids.has(x.agent_id));
+  if (row.hook && reads.length) {
+    const last = reads.map((x) => x.last_at).sort().pop();
+    return { state: 'every', text: 'Reads every session', last };
+  }
+  const mine = live(agents).filter((a) => a.kind === row.kind);
+  // OpenBot: no session it started has read the brain yet, but the tools its teammates run do.
+  if (row.via && hooks.some((x) => row.via.includes(x.client) && ids.has(x.agent_id))) return { state: 'via', text: 'Via Claude Code / Codex' };
+  if (mine.length && (row.prompt || mine.some((a) => a.last_seen_at))) return { state: 'asked', text: 'Reads when asked' };
+  return { state: 'off', text: 'Not connected' };
+}
+
+const pill = (s) => h('span', { class: `pill pill-${s.state}` }, s.state === 'off' || s.state === 'via' ? null : h('span', { class: 'pill-dot', 'aria-hidden': 'true' }), s.text);
+
+/** A Copy button that says "Copied" for a moment. */
+function copyButton(text, label = 'Copy', cls = 'btn btn-copy') {
+  return h('button', {
+    type: 'button', class: cls,
+    onclick: async (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      const btn = e.currentTarget;
+      let ok = false;
+      try { ok = await copyText(typeof text === 'function' ? text() : text); } catch { ok = false; }
+      if (ok) { btn.replaceChildren('Copied', icon('check', 14)); setTimeout(() => { if (btn.isConnected) btn.replaceChildren(label, icon('copy', 14)); }, 1600); }
+      else toast('Copy did not work here. Select the text and copy it by hand.', { error: true });
+    },
+  }, label, icon('copy', 14));
+}
+
+const command = (text, label) => h('div', { class: 'cmd' },
+  h('code', { class: 'cmd-text', 'aria-label': label ?? 'Command' }, text),
+  copyButton(text));
+
 export async function renderConnect(main, { rest }) {
-  if (rest[0] === 'new') return renderFlow(main);
-  main.replaceChildren(h('div', { class: 'page' }, loading('Loading your agents…')));
-  const { agents } = await api.agents();
-  const live = agents.filter((a) => !a.revoked_at);
+  if (rest[0] === 'new') return renderFlow(main, rest[1]);
+  const row = [...ROWS, ...MORE_ROWS].find((r) => r.id === rest[0]);
+  if (row) return renderAgent(main, row);
+  return renderList(main);
+}
 
-  main.replaceChildren(h('div', { class: 'page' },
-    h('div', { class: 'page-head' },
-      h('h1', { class: 'page-title' }, 'Agents sharing your brain'),
-      h('a', { class: 'btn btn-main', href: '#/connect/new' }, 'Connect an agent')),
-    live.length ? null : h('p', { class: 'muted page-lede' }, 'No agents yet. Connect one and it hands over what it already knows.'),
-    h('ul', { class: 'agent-grid' },
-      live.map((a) => h('li', {}, agentCard(a))),
-      h('li', {}, h('a', { class: 'agent-card agent-add', href: '#/connect/new' },
-        icon('plus', 22), h('span', {}, live.length ? 'Connect another agent' : 'Connect your first agent'))))));
+// ---------------------------------------------------------------- B: every agent
 
-  // Keep "Active 2 min ago" honest while the screen is open (and visible: a hidden tab asks nothing).
+async function renderList(main) {
+  main.replaceChildren(h('div', { class: 'page connect-page' }, loading('Loading your agents…')));
+  let data = await api.agents();
+  const list = h('ul', { class: 'conn-list', 'aria-label': 'Agents' });
+
+  function paint() {
+    const agents = data.agents;
+    const extra = MORE_ROWS.filter((r) => rowStatus(r, agents, data.hooks).state !== 'off');
+    const known = new Set([...ROWS, ...MORE_ROWS].map((r) => r.kind));
+    // Agents of other kinds (Other, claude.ai, ChatGPT…): one row each, by name.
+    // A carrybrain login key (can_mint) is a computer, not an agent you talk to: it is listed under More, not here.
+    const others = live(agents).filter((a) => !known.has(a.kind) && !a.can_mint).map((a) => ({
+      id: null, kind: a.kind, name: a.name, prompt: true, agent: a,
+    }));
+    list.replaceChildren(...[...ROWS, ...extra, ...others].map((r) => h('li', {}, rowEl(r, agents, data))));
+  }
+
+  function rowEl(r, agents, d) {
+    const s = r.agent ? { state: 'asked', text: 'Reads when asked' } : rowStatus(r, agents, d.hooks);
+    const mine = r.agent ? [r.agent] : live(agents).filter((a) => a.kind === r.kind);
+    const newest = mine.slice().sort((a, b) => String(b.last_read_at ?? b.last_seen_at ?? '').localeCompare(String(a.last_read_at ?? a.last_seen_at ?? '')))[0];
+    const act = newest ? activityLine(newest) : null;
+    const sub = [
+      mine.length > 1 ? `${mine.length} connected` : null,
+      newest?.scope === 'read' ? 'Read only' : null,
+      act && act.text !== 'Not connected yet' ? act.text : null,
+    ].filter(Boolean).join(' · ');
+    const body = [
+      mark(r.kind === 'vscode' ? 'other' : r.kind, r.name, 'md'),
+      h('span', { class: 'conn-text' }, h('span', { class: 'conn-name' }, r.name), sub ? h('span', { class: 'conn-sub' }, sub) : null),
+      h('span', { class: 'conn-right' }, pill(s),
+        (r.prompt || PROMPT_KINDS.includes(r.kind)) && s.state === 'asked' ? copyButton(() => d.read_prompt, 'Copy prompt', 'btn btn-copy conn-copy') : null),
+    ];
+    const href = r.id ? `#/connect/${r.id}` : '#/more';
+    return h('a', { class: `conn-row is-${s.state}`, href, 'aria-label': `${r.name}: ${s.text}` }, ...body);
+  }
+  paint();
+
+  main.replaceChildren(h('div', { class: 'page connect-page' },
+    h('h1', { class: 'connect-title' }, 'Connect an agent'),
+    h('div', { class: 'connect-cmd' }, command('carrybrain install', 'Install command'),
+      h('p', { class: 'connect-cmd-sub' }, 'Finds your agents and connects them all')),
+    list,
+    cliHelp(data, null)));
+
+  // Pills stay honest while the page is open (a visible tab only).
   const timer = setInterval(async () => {
     if (document.hidden) return;
-    try {
-      const fresh = (await api.agents()).agents.filter((a) => !a.revoked_at);
-      const grid = main.querySelector('.agent-grid');
-      if (!grid || fresh.length !== live.length) return;
-      grid.querySelectorAll(':scope > li:not(:last-child)').forEach((li, i) => li.replaceChildren(agentCard(fresh[i])));
-    } catch { /* keep the last view */ }
-  }, 30_000);
+    try { data = await api.agents(); paint(); } catch { /* keep the last view */ }
+  }, 15_000);
   return () => clearInterval(timer);
+}
+
+/**
+ * "Other ways to connect" and the one-time CLI setup (spec 6.19, 6.21): get the CLI (not on npm yet), carrybrain login
+ * (a code to approve in the browser, #/device), then carrybrain install. Fallbacks: a key made here for a computer
+ * without a browser, and the manual flow. row: one agent (A), or null (B).
+ */
+function cliHelp(data, row) {
+  const base = data.public_url || location.origin;
+  const loginCmd = base === 'https://app.carrybrain.com' ? 'carrybrain login' : `carrybrain login --url ${base}`;
+  const keyBox = h('div', { class: 'key-box' });
+  const make = h('button', {
+    type: 'button', class: 'btn btn-outline btn-sm',
+    onclick: async () => {
+      make.disabled = true;
+      try {
+        const name = row ? row.name : 'This computer';
+        const same = live((await api.agents()).agents).filter((a) => a.name === name || a.name.startsWith(`${name} `)).length;
+        const kind = row ? (CLIENTS.some((c) => c.kind === row.kind) ? row.kind : 'other') : 'other';
+        const r = await api.addAgent(same ? `${name} ${same + 1}` : name, kind);
+        const cmd = row && !row.via ? `carrybrain install ${row.id} --url ${base} --token ${r.token}` : `carrybrain login --url ${base} --token ${r.token}`;
+        keyBox.replaceChildren(command(cmd, 'Sign-in command'),
+          h('p', { class: 'fineprint once' }, icon('pin', 14), "You'll only see this once. It holds this agent's own key, so keep it private."));
+        make.hidden = true;
+      } catch (e) { toast(e.message, { error: true }); make.disabled = false; }
+    },
+  }, row && !row.via ? `Create a key for ${row.name}` : 'Create a sign-in key');
+  return h('details', { class: 'other-ways' },
+    h('summary', {}, row ? 'Other ways to connect' : 'First time? Get the CLI'),
+    h('div', { class: 'other-body' },
+      h('h2', { class: 'other-h' }, '1. Get the CLI'),
+      h('p', { class: 'muted' }, "The carrybrain command isn't on npm yet. Build it from the repo (Node 22 or newer):"),
+      command('git clone https://github.com/carrybrain/carrybrain\ncd carrybrain/packages/cli && npm ci && npm run build && npm link', 'Build the CLI'),
+      h('h2', { class: 'other-h' }, '2. Sign in once'),
+      h('p', { class: 'muted' }, 'It shows a code and opens this site. Approve the computer there; no key to copy.'),
+      command(loginCmd, 'Sign-in command'),
+      h('h2', { class: 'other-h' }, '3. Connect your agents'),
+      h('p', { class: 'muted' }, 'Finds your agents and gives each one its own key.'),
+      command(row && row.id ? `carrybrain install ${row.id}` : 'carrybrain install', 'Install command'),
+      row?.rule && data.house_rule ? h('div', {},
+        h('h2', { class: 'other-h' }, `For each ${row.name} teammate`),
+        h('p', { class: 'muted' }, "Paste this into the teammate's instructions, as a backup:"),
+        command(data.house_rule, 'House rule')) : null,
+      h('h2', { class: 'other-h' }, 'No browser on that computer?'),
+      h('p', { class: 'muted' }, row && !row.via
+        ? `Make a key for ${row.name} here and run what you get:`
+        : 'Make a key here and sign in with it. carrybrain install then uses it for every agent.'),
+      make, keyBox,
+      h('h2', { class: 'other-h' }, 'Without the CLI'),
+      h('p', { class: 'muted' }, row?.via
+        ? 'Add CarryBrain in OpenBot under Connectors and MCP servers: a custom MCP server with the address and a key. Its teammates then read your brain when they decide to.'
+        : 'Add the address and key to the agent by hand, plus a house rule. It then reads your brain when it decides to.'),
+      h('a', { class: 'btn btn-quiet btn-sm other-manual', href: `#/connect/new${row ? `/${row.kind}` : ''}` }, 'Connect by hand', icon('arrow', 16))));
+}
+
+// ---------------------------------------------------------------- A: one agent
+
+async function renderAgent(main, row) {
+  main.replaceChildren(h('div', { class: 'page page-narrow' }, loading()));
+  let data = await api.agents();
+  const opened = new Date().toISOString();
+  const start = rowStatus(row, data.agents, data.hooks);
+  const card = h('section', { class: 'flow conn-one', 'aria-labelledby': 'conn-one-title' });
+  main.replaceChildren(h('div', { class: 'page page-narrow' },
+    h('a', { class: 'import-back', href: '#/connect' }, icon('back', 16), 'All agents'), card));
+  let timer = null;
+
+  function paint() {
+    const s = rowStatus(row, data.agents, data.hooks);
+    const head = h('div', { class: 'conn-one-head' }, mark(row.kind === 'vscode' ? 'other' : row.kind, row.name, 'md'),
+      h('h1', { class: 'flow-title', id: 'conn-one-title' }, `Connect ${row.name}`));
+    if (row.prompt) {
+      card.replaceChildren(head,
+        h('p', { class: 'conn-one-lede' }, `${row.name} runs in the cloud, so it can't run a hook. It reads your brain when you ask.`),
+        h('div', { class: 'conn-state' }, pill(s)),
+        s.state === 'off'
+          ? h('a', { class: 'btn btn-main', href: `#/connect/new/${row.kind}` }, `Connect ${row.name}`)
+          : h('div', {}, h('p', { class: 'conn-step' }, 'Start a chat with this, so it reads your brain first'), command(data.read_prompt, 'Prompt'),
+            h('p', { class: 'fineprint conn-note' }, h('a', { href: `#/connect/new/${row.kind}` }, `Connect another ${row.name}`))));
+      return;
+    }
+    // Waiting until a hook read shows up after this page opened (or one already did, before it).
+    const connected = s.state === 'every';
+    const fresh = connected && (start.state === 'every' || String(s.last) >= opened);
+    const checks = row.checks ?? [`Adds CarryBrain to ${row.name}`, 'Loads your brain at the start of every session'];
+    card.replaceChildren(head,
+      row.lede ? h('p', { class: 'conn-one-lede' }, row.lede) : null,
+      h('p', { class: 'conn-step' }, 'Run this once in your terminal'),
+      command(`carrybrain install ${row.id}`, 'Install command'),
+      h('ul', { class: 'conn-checks' }, checks.map((c) => h('li', {}, icon('check', 18), c))),
+      row.note ? h('p', { class: 'fineprint conn-note' }, row.note) : null,
+      row.rule && data.house_rule ? h('div', {}, h('p', { class: 'conn-step' }, "Paste this into each teammate's instructions"), command(data.house_rule, 'House rule')) : null,
+      h('p', { class: 'conn-step' }, `Start a new ${row.name} session`),
+      connected && fresh
+        ? h('p', { class: 'conn-done', role: 'status' }, h('span', { class: 'conn-done-mark' }, icon('check', 16)), `Connected · read your brain at session start${s.last ? ` (${ago(s.last)})` : ''}`)
+        : h('p', { class: 'waiting', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), row.waiting ?? 'Waiting for the first session…'),
+      cliHelp(data, row));
+  }
+  paint();
+
+  const poll = () => {
+    timer = setTimeout(async () => {
+      if (!document.hidden) {
+        try {
+          const next = await api.agents();
+          const changed = JSON.stringify(next.hooks) !== JSON.stringify(data.hooks) || next.agents.length !== data.agents.length;
+          data = next;
+          // Repaint only on a change, so an open "Other ways" section and a shown key stay as they are.
+          if (changed) {
+            const open = card.querySelector('details.other-ways')?.open;
+            const key = card.querySelector('.key-box')?.cloneNode(true);
+            paint();
+            if (open) card.querySelector('details.other-ways').open = true;
+            if (key?.childNodes.length) card.querySelector('.key-box').replaceWith(key);
+          }
+        } catch { /* next tick */ }
+      }
+      poll();
+    }, 3000);
+  };
+  if (!row.prompt) poll();
+  return () => clearTimeout(timer);
 }
 
 export function agentStatus(a) {
@@ -55,18 +281,6 @@ export function activityLine(a) {
   return { text: a.last_seen_at ? "Hasn't read the brain yet" : 'Not connected yet' };
 }
 
-function agentCard(a) {
-  const s = agentStatus(a);
-  const act = activityLine(a);
-  return h('article', { class: 'agent-card' },
-    h('div', { class: 'agent-card-top' }, mark(a.kind, a.name, 'md'), a.scope === 'read' ? h('span', { class: 'chip chip-sm' }, 'Read only') : null),
-    h('h2', { class: 'agent-name' }, a.name),
-    // Before the first connection both lines would say "Not connected yet": show it once, as the status.
-    act.text === s.text ? null : h('p', { class: `agent-activity${act.warn ? ' is-warn' : ''}` },
-      act.warn ? h('span', { class: 'dot dot-orange', 'aria-hidden': 'true' }) : null, act.text),
-    act.warn ? null : h('p', { class: 'agent-status' }, h('span', { class: `dot ${s.cls}`, 'aria-hidden': 'true' }), s.text));
-}
-
 // ---------------------------------------------------------------- the flow
 
 const CODE_LABEL = { bash: 'Terminal', toml: 'TOML', json: 'JSON', text: 'Message' };
@@ -82,7 +296,7 @@ const TRY_PATIENCE_MS = 2 * 60_000;
 /** The connect flow polls every 2 s for this long, then every 15 s, until the agent shows up. */
 const FAST_POLL_FOR_MS = 3 * 60_000;
 
-function renderFlow(main) {
+function renderFlow(main, preKind) {
   let timer = null;
   let stopped = false;
   const card = h('section', { class: 'flow', 'aria-labelledby': 'flow-title' });
@@ -182,7 +396,7 @@ function renderFlow(main) {
             h('span', {}, CODE_LABEL[s.file_sync.language] ?? 'Terminal'),
             h('button', { type: 'button', class: 'btn btn-copy', onclick: copy(s.file_sync.code, 'Copy') }, 'Copy')),
           h('pre', { tabindex: '0', 'aria-label': 'File sync commands' }, h('code', {}, s.file_sync.code))) : null) : null,
-      (s.client === 'grok_bot' || s.client === 'openbot') && isLocal ? h('div', { class: 'warn', role: 'note' },
+      s.client === 'grok_bot' && isLocal ? h('div', { class: 'warn', role: 'note' },
         h('p', { class: 'warn-title' }, `${s.title} needs a public address`),
         h('p', {}, `${s.title} runs in the cloud, so it can't reach ${r.mcp_url}. Use the hosted version, or run scripts/tunnel.sh, which gives CarryBrain a public https address.`)) : null,
       !s.verified ? h('p', { class: 'fineprint' }, "Setup steps for this agent aren't confirmed yet.") : null,
@@ -360,6 +574,12 @@ function renderFlow(main) {
     }
   }
 
-  if (flow.created) { paint(); poll(); } else paint();
+  if (flow.created) { paint(); poll(); } else {
+    // #/connect/new/<kind> (from "Connect by hand"): that agent is picked already. The hash loses the kind first, so a
+    // reload doesn't add a second agent.
+    const pre = CLIENTS.find((c) => c.kind === preKind && c.kind !== 'other');
+    if (pre) { history.replaceState(null, '', '#/connect/new'); create(pre); }
+    paint();
+  }
   return () => { stopped = true; clearTimeout(timer); resetFlow(); };
 }

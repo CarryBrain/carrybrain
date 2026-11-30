@@ -195,7 +195,7 @@ describe('sync against a running server', () => {
     const text = readFileSync(join(root, 'CLAUDE.md'), 'utf8');
     expect(text).toContain('We use Postgres 16');
     expect(text).toContain('Acme pays net 30');
-    expect(text).not.toMatch(/FIRST CONNECTION|save_many/);
+    expect(text).not.toMatch(/FIRST CONNECTION|with items/);
     expect(brain.getAgent(agent.id)!.first_brief_at).toBeNull(); // a later chat session still gets the hand-over request
 
     const first = (await fetchBrief(settings(root)))!;

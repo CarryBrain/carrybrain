@@ -128,11 +128,12 @@ describe('brief and progressive loading', () => {
     expect(brain.skills.listFor(claude, 'wrangler').map((s) => s.name)).toEqual(['Deploy to production']);
   });
 
-  it('the first-connection request also asks for skills (save_skill) and routines (save_routine)', () => {
+  it('the first-connection request also asks for skills (save_skill) and routines (save_skill with routine)', () => {
     const text = brain.brief(claude).text;
     expect(text).toContain('FIRST CONNECTION');
     expect(text).toMatch(/hand over your skills[\s\S]*save_skill once with items/);
-    expect(text).toMatch(/save_routine/);
+    expect(text).toMatch(/save once with items/);
+    expect(text).toMatch(/scheduled tasks with save_skill, one call each with routine/);
     expect(brain.brief(claude).text).not.toContain('FIRST CONNECTION');
   });
 });

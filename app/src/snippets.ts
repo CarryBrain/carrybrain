@@ -2,8 +2,9 @@
 // The URL comes from PUBLIC_URL, so the same code serves self-host and hosted.
 
 import type { AgentKind } from './brain.js';
+import { TOOLS } from './toolnames.js';
 
-export const HOUSE_RULE = 'Use CarryBrain: read the brief first; save lasting facts the user tells you.';
+export const HOUSE_RULE = `Use CarryBrain: call ${TOOLS.brief} first; ${TOOLS.save} lasting facts the user tells you.`;
 
 export interface Snippet {
   client: 'claude_code' | 'codex' | 'cursor' | 'grok_bot' | 'openbot' | 'other';
@@ -91,37 +92,46 @@ export function buildSnippets(mcpUrl: string, token: string, cli: string | null)
       file_sync: fileSync,
     },
     {
-      // PARTLY VERIFIED: docs.x.ai says you ask the Bot in chat to connect an MCP server. How it takes
-      // auth headers is not documented, so this uses the ?token= URL. Grok Bot runs in the cloud: it needs
-      // a public HTTPS PUBLIC_URL (hosted, or a tunnel such as cloudflared), never localhost.
+      // Checked against docs.x.ai on 29 Nov 2026. Grok Bot's desktop app: Connect apps, "Add a custom connector",
+      // type Remote HTTPS with a server URL and optional HTTP headers (docs.x.ai/grok-bot/computer-and-apps). Grok on
+      // grok.com: Connectors, New Connector, Custom, a URL plus its own sign-in (OAuth or API keys), no header field,
+      // and it refuses localhost and private addresses (docs.x.ai/grok/connectors). So: the header where it takes one,
+      // the ?token= URL on grok.com. Not tested end to end yet.
       client: 'grok_bot',
       title: 'Grok Bot',
-      steps: ['Send this message to your Grok Bot.', 'Then also install the CarryBrain save skill (skills/carrybrain-save.md).'],
+      steps: [
+        'Grok Bot (desktop app): Connect apps, then Add a custom connector. Name CarryBrain, type Remote HTTPS, server URL and HTTP header below.',
+        'Grok on grok.com: Connectors (grok.com/connectors), New Connector, Custom, and paste the URL with the key in it (it has no header field).',
+        "Add the house rule to Grok's custom instructions.",
+      ],
       language: 'text',
-      code: `Add this MCP server and keep it connected: ${urlWithToken}\n` +
-        `Name it CarryBrain. House rule: ${HOUSE_RULE}`,
+      code: `Server URL: ${mcpUrl}\nHTTP header: Authorization: Bearer ${token}\n\n` +
+        `grok.com (URL only): ${urlWithToken}`,
       house_rule_file: null,
       verified: false,
-      docs_url: 'https://docs.x.ai/grok-bot/how-grok-bot-works',
-      note: (isLocal ? 'This address is local. Grok Bot runs in the cloud and needs a public HTTPS address (hosted, or a tunnel). ' : '') +
-        'Header entry is not documented by xAI, so the token goes in the URL. Keep that URL private.',
+      docs_url: 'https://docs.x.ai/grok/connectors',
+      note: (isLocal ? 'This address is local. grok.com refuses localhost and private addresses: use the hosted version or a tunnel. ' : '') +
+        'The URL for grok.com holds the key, so keep it private.',
     },
     {
-      // Confirmed by the founder (29 Nov 2026): OpenBot can connect an MCP server when you ask it in chat, like Grok Bot.
-      // No public docs, so the manual URL + header form is kept as a fallback below the prompt.
-      // OpenBot runs in the cloud: it needs a public HTTPS PUBLIC_URL, never localhost.
+      // OpenBot (openbot.run, github.com/nightly-labs/openbot) is a desktop app that runs agent CLIs on this computer
+      // (Codex, Claude Code, Gemini, Cursor, OpenCode…) as teammates, not a chat bot. Read from its source on 29 Nov
+      // 2026: Codex teammates use ~/.codex (OpenBot adds its own MCP servers to yours); Claude Code teammates get only
+      // OpenBot's MCP servers and read ~/.claude only with "Use my Claude Code setup" on. So the first step is
+      // carrybrain install codex claude-code; this snippet is for OpenBot's own Connectors and MCP servers list.
       client: 'openbot',
       title: 'OpenBot',
-      steps: ['Send this message to your OpenBot.', 'Then also install the CarryBrain save skill (skills/carrybrain-save.md).'],
+      steps: [
+        'OpenBot teammates run Codex and Claude Code with their own setup: run carrybrain install codex claude-code first.',
+        'For Claude Code teammates, turn on "Use my Claude Code setup" in OpenBot, and add CarryBrain under Connectors and MCP servers (a custom MCP server) with this URL and header, so they can save.',
+        "Paste the house rule into each teammate's instructions.",
+      ],
       language: 'text',
-      code: `Add this MCP server and keep it connected: ${urlWithToken}\n` +
-        `Name it CarryBrain. House rule: ${HOUSE_RULE}\n\n` +
-        `(If your OpenBot asks for a URL and a header instead: URL ${mcpUrl}  Header Authorization: Bearer ${token})`,
+      code: `URL: ${mcpUrl}\nHeader: Authorization: Bearer ${token}`,
       house_rule_file: null,
       verified: false,
-      docs_url: null,
-      note: (isLocal ? 'This address is local. OpenBot runs in the cloud and needs a public HTTPS address (hosted, or a tunnel). ' : '') +
-        'The token is in the message, so keep it private.',
+      docs_url: 'https://github.com/nightly-labs/openbot',
+      note: 'OpenBot runs on your computer, so a local address works.',
     },
     {
       // Generic: any client that speaks MCP over Streamable HTTP.

@@ -124,7 +124,7 @@ await approveSkill(await skill(codex, 'Set up a new repo', 'The user starts a ne
 await skill(grok, REPORT, reportUse, "1. List each client's hours this week\n2. Total per client in EUR\n3. Attach the invoice PDF\n4. Send to the client contact by email");
 
 const routine = async (who, name, schedule, extra = {}) => {
-  const r = await who.call('save_routine', { name, schedule, ...extra });
+  const r = await who.call('save_skill', { routine: { name, schedule, ...extra } });
   await api('POST', `/routines/${r.id}`, { action: 'approve' });
   console.log(`${who.name.padEnd(12)} routine "${name}" (${schedule}), approved`);
   return r;

@@ -177,7 +177,8 @@ const SKILLS_LEDE = 'How the user does things. Read the SKILL.md when a task mat
 
 // ---------------------------------------------------------------- settings
 
-export interface UserConfig { default_url?: string; servers?: Record<string, { token?: string }> }
+/** agents: one key per agent that carrybrain install connected (minted: made with the login key, agent_id on the server). */
+export interface UserConfig { default_url?: string; servers?: Record<string, { token?: string; agents?: Record<string, { token?: string; minted?: boolean; agent_id?: number }> }> }
 export interface RepoConfig { url?: string; topics?: string[]; project?: string }
 
 export function userConfigPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -197,7 +198,11 @@ export function writeLogin(url: string, token: string, path = userConfigPath()):
   const cfg = readUserConfig(path);
   const base = baseUrl(url);
   cfg.default_url = base;
-  cfg.servers = { ...(cfg.servers ?? {}), [base]: { token } };
+  // The keys install made for each agent stay when this is the same brain (cb_<brain>_…), so the agents keep working.
+  // A login to another brain drops them: they belong to the old one.
+  const brainOf = (t?: string) => /^cb_([a-z0-9-]{1,64})_/.exec(t ?? '')?.[1];
+  const agents = Object.fromEntries(Object.entries(cfg.servers?.[base]?.agents ?? {}).filter(([, a]) => brainOf(a?.token) === brainOf(token)));
+  cfg.servers = { ...(cfg.servers ?? {}), [base]: Object.keys(agents).length ? { token, agents } : { token } };
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
   chmodSync(path, 0o600);

@@ -21,6 +21,7 @@ import {
   MAX_SKILL_BODY, MAX_SKILL_DESCRIPTION, MAX_SKILL_NAME, detectMarker, detectSecret, normalize, tokens, type SourceKind,
 } from './rules.js';
 import { oneLine, slugify } from './skillfile.js';
+import { TOOLS } from './toolnames.js';
 
 export type SkillStatus = 'live' | 'held' | 'replaced' | 'forgotten';
 export interface SkillRow {
@@ -52,7 +53,7 @@ export interface JudgedSkill { name: string; description: string; c?: Cleaned; r
 export const MAX_SKILLS_PER_CALL = 50;
 /** get_brief lists at most this many skills (names and one-liners), so the brief stays small. */
 export const BRIEF_SKILLS = 40;
-/** A skill's one-liner in the brief is cut to this many characters (list_skills has the full one). */
+/** A skill's one-liner in the brief is cut to this many characters (get_skill without a name has the full one). */
 export const BRIEF_SKILL_DESCRIPTION = 120;
 
 const AGENT_HOLD = 'New skill from an agent. Skills are instructions every agent follows, so they wait for your OK.';
@@ -176,7 +177,7 @@ export class SkillBook {
 
   // ---------------------------------------------------------------- agents (MCP)
 
-  /** list_skills: live skills (names and one-liners), plus this agent's own held ones marked "held". */
+  /** get_skill without a name: live skills (names and one-liners), plus this agent's own held ones marked "held". */
   listFor(agent: AgentRow, query?: string) {
     const q = new Set(tokens(normalize(query ?? '')).filter((t) => t.length > 1));
     const rows = this.db.prepare(`SELECT * FROM skills WHERE status = 'live' OR (status = 'held' AND source_agent_id = ?) ORDER BY name COLLATE NOCASE, id`)
@@ -225,7 +226,7 @@ export class SkillBook {
     let target: SkillRow | undefined;
     if (input.replaces_id !== undefined && input.replaces_id !== null) {
       const t = this.get(Number(input.replaces_id));
-      if (!t || t.status !== 'live') return { status: 'refused', name: c.name, reason: `replaces_id ${input.replaces_id} is not a live skill. Call list_skills and pass a current one, or leave it out.` };
+      if (!t || t.status !== 'live') return { status: 'refused', name: c.name, reason: `replaces_id ${input.replaces_id} is not a live skill. Call ${TOOLS.getSkill} without a name and pass a current one, or leave it out.` };
       target = t;
     }
     target ??= this.liveBySlug(c.slug);
@@ -359,8 +360,8 @@ export class SkillBook {
     const rows = this.db.prepare(`SELECT name, description FROM skills INDEXED BY skills_live_name WHERE status = 'live'
       ORDER BY name COLLATE NOCASE, id LIMIT ${BRIEF_SKILLS + 1}`).all() as Array<Pick<SkillRow, 'name' | 'description'>>;
     if (!rows.length) return '';
-    const head = `## Skills\nHow the user does things. When a task matches one, call get_skill with its name for the steps.`;
-    const tail = '\n(More skills: call list_skills.)';
+    const head = `## Skills\nHow the user does things. When a task matches one, call ${TOOLS.getSkill} with its name for the steps.`;
+    const tail = `\n(More skills: call ${TOOLS.getSkill} without a name.)`;
     const lines: string[] = [];
     let used = head.length + tail.length;
     for (const s of rows.slice(0, BRIEF_SKILLS)) {

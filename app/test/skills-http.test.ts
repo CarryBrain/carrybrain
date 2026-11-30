@@ -86,7 +86,7 @@ describe('skills over REST and MCP', () => {
     const brief = ((await O.callTool({ name: 'get_brief', arguments: {} })) as any).content[0].text as string;
     expect(brief).toMatch(/## Skills\n[^\n]*get_skill[^\n]*\n- Weekly client report: It's Friday/);
     expect(brief).not.toContain('Invoice a client');
-    expect(await call(O, 'list_skills', {})).toEqual({ skills: [expect.objectContaining({ name: 'Weekly client report', status: 'live', written_by: 'Grok Bot' })] });
+    expect((await call(O, 'get_skill', {})).skills).toEqual([expect.objectContaining({ name: 'Weekly client report', status: 'live', written_by: 'Grok Bot' })]);
     expect(await call(O, 'get_skill', { name: 'Weekly client report' })).toMatchObject({ steps: REPORT.body, version: 1 });
     expect((await call(O, 'get_skill', { name: 'nope' })).error).toMatch(/No skill named "nope"\. Skills: Weekly client report/);
     await O.close();
@@ -131,9 +131,9 @@ describe('skills over REST and MCP', () => {
     expect(body.skills[2]).toMatchObject({ name: REPORT.name, body: REPORT.body, version: 1 });
   });
 
-  it('routines over MCP and REST: save (held), approve, Move to…, routine_handoff_done, stop notice, duplicate note', async () => {
+  it('routines over MCP and REST: save (held), approve, Move to…, handoff with routine_id, stop notice, duplicate note', async () => {
     const G = await mcp(grok.token);
-    const r = await call(G, 'save_routine', { name: 'Weekly client report', schedule: 'Every Friday 9:00', skill: 'Weekly client report' });
+    const r = await call(G, 'save_skill', { routine: { name: 'Weekly client report', schedule: 'Every Friday 9:00', skill: 'Weekly client report' } });
     expect(r.status).toBe('held');
     await api('POST', `/routines/${r.id}`, { action: 'approve' });
     const moved = await api('POST', '/routines/move', { ids: [r.id], agent_id: openbot.id });
@@ -142,14 +142,14 @@ describe('skills over REST and MCP', () => {
     const O = await mcp(openbot.token);
     const brief = ((await O.callTool({ name: 'get_brief', arguments: {} })) as any).content[0].text as string;
     expect(brief.split('\n')[0]).toMatch(/^Set up this routine: "Weekly client report", Every Friday 9:00, using the skill "Weekly client report"/);
-    const listed = await call(O, 'list_routines', {});
+    const listed = (await call(O, 'get_skill', {})).routines;
     expect(listed.set_up[0]).toMatchObject({ id: r.id, from: 'Grok Bot' });
-    expect(await call(O, 'routine_handoff_done', { routine_id: r.id })).toMatchObject({ status: 'done' });
+    expect(await call(O, 'handoff', { routine_id: r.id })).toMatchObject({ status: 'done' });
     const gBrief = ((await G.callTool({ name: 'get_brief', arguments: {} })) as any).content[0].text as string;
     expect(gBrief).toContain('Stop running: "Weekly client report", Every Friday 9:00 (moved to OpenBot)');
 
     // Grok Bot also lists the same routine: after approval, the duplicate note appears.
-    const dup = await call(G, 'save_routine', { name: 'Weekly client report', schedule: 'Every Friday 9:00', skill: 'Weekly client report' });
+    const dup = await call(G, 'save_skill', { routine: { name: 'Weekly client report', schedule: 'Every Friday 9:00', skill: 'Weekly client report' } });
     await api('POST', `/routines/${dup.id}`, { action: 'approve' });
     const list = (await api('GET', '/routines')).body;
     expect(list.duplicates).toHaveLength(1);

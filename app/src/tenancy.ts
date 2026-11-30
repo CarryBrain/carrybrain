@@ -8,7 +8,7 @@ import { openDb, tryChmod, type DB } from './db.js';
 import { Brain, type AgentKind, type AgentRow, type BrainLimits, type Scope } from './brain.js';
 import { RulesJudge, type Judge } from './judge.js';
 import { TOKEN, USER_ID, newToken, sha256 } from './tokens.js';
-import type { TenancyLike } from './app.js';
+import type { AgentInput, TenancyLike } from './app.js';
 import { HttpError } from './errors.js';
 import {
   TOMBSTONE_KINDS, agentSecurity, backfillTombstones, resolveTombstones, revokedInLogEntry, scopeTombstone,
@@ -92,18 +92,22 @@ export class Tenancy implements TenancyLike {
   }
 
   /** Creates an agent and its token. The token is returned once and only its hash is stored. */
-  createAgent(userId: string, input: { name: string; kind: AgentKind; scope?: Scope }): { agent: AgentRow; token: string } {
+  createAgent(userId: string, input: AgentInput): { agent: AgentRow; token: string } {
     const brain = this.openBrain(userId);
     const token = this.tokenFactory(userId);
     const hash = sha256(token);
-    const agent = brain.insertAgent(input.name, input.kind, input.scope ?? 'write', hash);
+    const agent = brain.insertAgent(input.name, input.kind, input.scope ?? 'write', hash, { canMint: input.canMint, parentId: input.parentId });
     this.index
       .prepare('INSERT INTO tokens (token_hash, user_id, agent_id, created_at) VALUES (?, ?, ?, ?)')
       .run(hash, userId, agent.id, agent.created_at);
     return { agent, token };
   }
 
-  /** Revokes an agent: the tombstone first (if that fails, so does the revoke), then the brain row and the index. */
+  /**
+   * Revokes an agent: the tombstone first (if that fails, so does the revoke), then the brain row and the index. A
+   * carrybrain login key (spec 6.21) takes the keys it made with it, on every path (Connect page, agent revoke, the
+   * CLI), each with its own tombstone. Run again on a revoked login key, it revokes any child still live.
+   */
   revokeAgent(userId: string, agentId: number): AgentRow {
     const brain = this.openBrain(userId);
     const before = brain.getAgent(agentId);
@@ -114,6 +118,7 @@ export class Tenancy implements TenancyLike {
       // By hash, not agent id: after a restore, a new agent can get the id of one the restore took away.
       .prepare('UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND token_hash = ? AND revoked_at IS NULL')
       .run(agent.revoked_at, userId, agent.token_hash);
+    for (const c of brain.childAgents(agentId)) this.revokeAgent(userId, c.id);
     return agent;
   }
 

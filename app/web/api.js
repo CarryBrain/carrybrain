@@ -132,6 +132,10 @@ export const api = {
   }),
   handoffAction: (id, action) => request('POST', `/handoffs/${id}`, { action }),
   addAgent: (name, kind) => request('POST', '/agents', { name, kind }),
+  // The CLI's link sign-in (spec 6.19): #/device looks a code up, then approves or denies it.
+  deviceLookup: (code) => request('POST', '/device/lookup', { user_code: code }),
+  deviceApprove: (code, name, scope) => request('POST', '/device/approve', { user_code: code, name, scope }),
+  deviceDeny: (code) => request('POST', '/device/deny', { user_code: code }),
   updateAgent: (id, patch) => request('PATCH', `/agents/${id}`, patch),
   revokeAgent: (id) => request('DELETE', `/agents/${id}`),
 
@@ -148,6 +152,9 @@ export const api = {
   // Import (phase 4): a dry run that writes nothing, then the import itself (one event, one Undo).
   importPreview: (body) => request('POST', '/import/preview', body),
   importApply: (body) => request('POST', '/import', body),
+  // Scan drafts (spec 6.22): what carrybrain scan found, loaded into the preview, removed after Save or Cancel.
+  importDraft: (id) => request('GET', `/import-drafts/${encodeURIComponent(id)}`),
+  deleteDraft: (id) => request('DELETE', `/import-drafts/${encodeURIComponent(id)}`),
 
   // Restore a day (src/restore.ts). The restore itself never waits out a 503: its own screen says what happened.
   restorePoints: () => request('GET', '/restore-points'),
