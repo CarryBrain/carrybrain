@@ -232,7 +232,7 @@ Environment variables for the Node server and Docker. On Workers, the same names
 | `TYPESAFE_API_KEY` | unset | Needed for `CARRYBRAIN_JUDGE=jev`. Without it the server stays on the rules. |
 | `SESSION_SECRET` | unset | Session cookie key. A required secret (32+ characters) on Workers. On Node, self-host keeps a random key in `DATA_DIR`, and hosted mode makes one if it's unset. |
 
-Hosted mode adds `TOKEN_SIGNING_KEY`, `RESEND_API_KEY`, `MAIL_FROM`, `MAX_USERS`, `FOUNDER_EMAIL` and the Google and GitHub client ids and secrets. See [app/README.md, "Hosted accounts"](app/README.md#hosted-accounts). The CLI reads `CARRYBRAIN_URL`, `CARRYBRAIN_TOKEN` and `CARRYBRAIN_CONFIG`.
+Hosted mode adds `TOKEN_SIGNING_KEY`, `EMAILIT_API_KEY` (or `RESEND_API_KEY`), `MAIL_FROM`, `MAX_USERS`, `FOUNDER_EMAIL` and the Google and GitHub client ids and secrets. See [app/README.md, "Hosted accounts"](app/README.md#hosted-accounts). The CLI reads `CARRYBRAIN_URL`, `CARRYBRAIN_TOKEN` and `CARRYBRAIN_CONFIG`.
 
 ## Repo layout
 
