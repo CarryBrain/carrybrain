@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EmailitMailer, ResendMailer, LogMailer, mailerFromEnv } from '../src/hosted/mailer.js';
+import { EmailitMailer, ResendMailer, LogMailer, mailerFromEnv, mails, brandedHtml } from '../src/hosted/mailer.js';
 
 describe('mailer', () => {
   it('Emailit: one POST to the v2 send endpoint with a Bearer key, text only, no tracking', async () => {
@@ -25,5 +25,41 @@ describe('mailer', () => {
     expect(mailerFromEnv({ RESEND_API_KEY: 'r' })).toBeInstanceOf(ResendMailer);
     expect(mailerFromEnv({ MAILER: 'dev' })).toBeInstanceOf(LogMailer);
     expect(mailerFromEnv({})).toBeNull();
+  });
+
+  it('Emailit: sends the branded html with the text when the message has it', async () => {
+    let body: any;
+    const fake = (async (_u: string, init: RequestInit) => { body = JSON.parse(init.body as string); return new Response('{}', { status: 200 }); }) as unknown as typeof fetch;
+    const m = mails.verify('https://app.carrybrain.com/#/verify/abc');
+    await new EmailitMailer('k', undefined, fake).send({ to: 'a@example.com', ...m });
+    expect(body.text).toContain('https://app.carrybrain.com/#/verify/abc');
+    expect(body.html).toContain('href="https://app.carrybrain.com/#/verify/abc"');
+    expect(body.tracking).toBe(false);
+  });
+
+  it('every email has text and branded html with the button link, the fallback link and the mark from the link origin', () => {
+    const all = [
+      mails.verify('https://brain.example.org/#/verify/t1'),
+      mails.reset('https://brain.example.org/#/reset/t2'),
+      mails.alreadyRegistered('https://brain.example.org/#/signin', 'https://brain.example.org/#/forgot'),
+    ];
+    for (const m of all) {
+      expect(m.text.length).toBeGreaterThan(20);
+      expect(m.html).toContain('src="https://brain.example.org/email/carrybrain-mark.png"');
+      expect(m.html).toContain('Button not working? Paste this link:');
+      expect(m.html).toContain('#FF7A2F');
+      expect(m.html).not.toMatch(/<script|<img[^>]+(track|pixel)/i);
+    }
+    expect(all[0].html).toContain('>Confirm email</a>');
+    expect(all[1].html).toContain('>Pick a new password</a>');
+    expect(all[2].html).toContain('href="https://brain.example.org/#/forgot"');
+  });
+
+  it('brandedHtml escapes every text field and the link', () => {
+    const h = brandedHtml({ preheader: '<p>', heading: '<b>x</b>', intro: '"&', button: { label: '<i>', url: 'https://x.example/#/a"><script>' }, footer: "it's" });
+    expect(h).not.toContain('<script>');
+    expect(h).not.toContain('<b>x</b>');
+    expect(h).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(h).toContain('&quot;&gt;&lt;script&gt;');
   });
 });
