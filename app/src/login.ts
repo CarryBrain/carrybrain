@@ -27,6 +27,8 @@ export interface LoginOptions {
   fetch?: typeof fetch;
   configPath?: string;
   hostname?: string;
+  /** false: no "Next: carrybrain install" line (carrybrain setup goes on by itself). */
+  next?: boolean;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   openUrl?: (url: string) => Promise<boolean>;
@@ -117,7 +119,7 @@ export async function runLogin(o: LoginOptions = {}): Promise<number> {
       const saved = writeLogin(base, token, path);
       const agent = r.data?.agent ?? {};
       log(`Signed in to ${base} as "${clean(agent.name ?? '?', 80)}" (${agent.scope === 'read' ? 'read only' : 'read and write'}). Key saved in ${saved} (chmod 600).`);
-      log('Next: carrybrain install');
+      if (o.next !== false) log('Next: carrybrain install');
       return 0;
     }
     const err = typeof r.data?.error === 'string' ? r.data.error : '';

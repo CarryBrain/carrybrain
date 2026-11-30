@@ -46,7 +46,7 @@ Three moments. Only the first needs you.
 - **Freshness:** facts carry a last-confirmed date. Dated facts ("until 15 Dec") expire, old ones are marked, and one stale fact a week asks "Still true?".
 - **Skills and routines:** a new agent gets how you work, not just what you know. Skills from agents always wait for your OK. Routines can be moved from one agent to another without a gap.
 - **Import:** paste an answer from another AI, or drop `AGENTS.md`, `CLAUDE.md`, notes or `SKILL.md` files, and preview what will be saved.
-- **The CLI:** `npm install -g @carrybrain/cli`. `carrybrain install` connects your coding agents and adds a session-start hook, so every session starts with the brief. `carrybrain scan` moves in what they already wrote down.
+- **The CLI:** `npx @carrybrain/cli` signs you in, connects your agents and offers the scan, in one go. `carrybrain install` connects your coding agents and adds a session-start hook, so every session starts with the brief. `carrybrain scan` moves in what they already wrote down.
 - **File sync:** `carrybrain sync` keeps a block of shared memory in `AGENTS.md` and `CLAUDE.md`, and writes skills to `.claude/skills/`.
 - **Export** as Markdown or JSON, any time.
 - **Restore a day:** put the brain back to any of the last 30 days, and undo it.
@@ -113,6 +113,12 @@ Then open http://127.0.0.1:8787. Hosted mode on Workers (D1 user directory, emai
 ## Connect your agents
 
 The quickest way is the CLI (Node 22 or newer):
+
+```bash
+npx @carrybrain/cli     # all of the below in one go: installs the command, signs in, connects, offers the scan
+```
+
+Or step by step:
 
 ```bash
 npm install -g @carrybrain/cli

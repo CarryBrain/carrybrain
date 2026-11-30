@@ -13,7 +13,7 @@ import { buildSnippets, HOUSE_RULE, PUBLISHED_CLI, snippetClientFor } from './sn
 import type { RestoreService } from './restore.js';
 import { READ_PROMPT } from './briefclose.js';
 import { DeviceFlow, cleanLabel, isDevicePath } from './device.js';
-import { DRAFT_MAX_BYTES, capBrief, cleanHookClient, createDraft, deleteDraft, getDraft, hookReads, recordHookRead } from './importdrafts.js';
+import { DRAFT_MAX_BYTES, capBrief, cleanHookClient, createDraft, deleteDraft, getDraft, hookReads, latestDraft, recordHookRead } from './importdrafts.js';
 
 export const MAX_BODY = 1_000_000;
 /** /mcp: a JSON-RPC batch of more than this many messages is refused (each message costs the brain a request). */
@@ -504,6 +504,9 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
       });
     }
 
+    // The Brain page's Live card (spec 7.2): recent reads and saves, from the events log.
+    if (path === '/activity' && method === 'GET') return json(200, brain.activity({ limit: Number(url.searchParams.get('limit') ?? '') || undefined }));
+
     // Handoffs (the In progress card)
     if (path === '/handoffs' && method === 'GET') return json(200, brain.listHandoffs());
     if ((m = path.match(/^\/handoffs\/(\d+)$/)) && method === 'POST') return json(200, brain.handoffAction(id(m), String(body.action ?? '')));
@@ -543,7 +546,9 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
     // event, so one Undo takes the whole import back.
     if (path === '/import/preview' && method === 'POST') return json(200, await brain.importPreview(body));
     if (path === '/import' && method === 'POST') return json(200, await brain.importApply(body));
-    // Scan drafts (spec 6.22): what carrybrain scan found, opened and then removed by the owner.
+    // Scan drafts (spec 6.22): what carrybrain scan found, opened and then removed by the owner. The list is only the
+    // newest one's id and size (the Brain page's first run links to it), never what is in it.
+    if (path === '/import-drafts' && method === 'GET') return json(200, latestDraft(brain));
     if ((m = path.match(/^\/import-drafts\/([^/]+)$/))) {
       if (method === 'GET') return json(200, getDraft(brain, m[1]));
       if (method === 'DELETE') return json(200, deleteDraft(brain, m[1]));

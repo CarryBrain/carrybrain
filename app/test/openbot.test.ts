@@ -75,6 +75,17 @@ describe('Connect page: the OpenBot pill', () => {
   });
 });
 
+describe('Connect page: a cloud agent left half way', () => {
+  const grok = ROWS.find((r: any) => r.id === 'grok');
+  it('a key it never used is "Not finished", not "Reads when asked"', () => {
+    expect(rowStatus(grok, [], []).state).toBe('off');
+    expect(rowStatus(grok, [{ id: 1, kind: 'grok_bot', revoked_at: null, last_seen_at: null }], [])).toMatchObject({ state: 'pending', text: 'Not finished' });
+    expect(rowStatus(grok, [{ id: 1, kind: 'grok_bot', revoked_at: null, last_seen_at: '2026-11-30T10:00:00Z' }], [])).toMatchObject({ state: 'asked', text: 'Reads when asked' });
+    // Revoked (Start over): back to not connected.
+    expect(rowStatus(grok, [{ id: 1, kind: 'grok_bot', revoked_at: '2026-11-30T11:00:00Z', last_seen_at: null }], []).state).toBe('off');
+  });
+});
+
 describe('#/device helpers', () => {
   it('formats the code as it is typed', () => {
     expect(formatCodeInput('wdjb')).toBe('WDJB');

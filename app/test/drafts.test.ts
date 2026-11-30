@@ -196,6 +196,26 @@ describe('POST /agent/import-drafts (carrybrain scan)', () => {
     expect((await api('GET', `/import-drafts/${id}`)).status).toBe(404);
   });
 
+  it('GET /api/import-drafts: the newest waiting scan, its size only, for the owner only', async () => {
+    clearDrafts();
+    expect((await api('GET', '/import-drafts')).body).toEqual({ draft: null, waiting: 0 });
+    const scanner = t.createAgent('me', { name: 'Claude Code on mbp', kind: 'claude_code' }).token;
+    const scanner2 = t.createAgent('me', { name: 'Codex on mbp', kind: 'codex' }).token;
+    const first = (await agentPost('/agent/import-drafts', scanner, draft(2))).body.id;
+    brain().db.prepare('UPDATE import_drafts SET created_at = ? WHERE id = ?').run('2000-01-01T00:00:00.000Z', first);
+    const second = (await agentPost('/agent/import-drafts', scanner2, draft(5))).body.id;
+    const r = await api('GET', '/import-drafts');
+    expect(r.status).toBe(200);
+    expect(r.body.waiting).toBe(2);
+    expect(r.body.draft).toMatchObject({ id: second, items: 5, agent: { name: 'Codex on mbp', kind: 'codex' } });
+    expect(r.body.draft.files).toBeUndefined(); // never what is in it
+    expect((await fetch(`${base}/api/import-drafts`, { headers: { Authorization: `Bearer ${claudeToken}`, 'X-CarryBrain': '1' } })).status).toBe(401);
+    // Expired ones are not listed.
+    brain().db.prepare('UPDATE import_drafts SET expires_at = ? WHERE id = ?').run('2000-01-01T00:00:00.000Z', second);
+    expect((await api('GET', '/import-drafts')).body).toMatchObject({ draft: { id: first }, waiting: 1 });
+    clearDrafts();
+  });
+
   it('cleanDraft trims fields and keeps only facts and skills with content', () => {
     const r = cleanDraft({ files: [{ label: 'x'.repeat(500), items: [{ text: '  ' }, { text: 'Real', topic: '' }], skills: [{}] }, { items: [] }] });
     expect(r.items).toBe(1);

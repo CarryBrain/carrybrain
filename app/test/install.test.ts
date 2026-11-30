@@ -17,7 +17,7 @@ import {
   runUninstall, selfCommand, winCommand, ephemeralScript, EPHEMERAL_MESSAGE, type Ctx,
 } from '../src/install.js';
 import { PRECOMPACT_NOTE } from '../src/briefclose.js';
-import { runClientCommand } from '../src/clientcli.js';
+import { runClientCommand, runSetup } from '../src/clientcli.js';
 import { TOOLS } from '../src/toolnames.js';
 
 const URL_ = 'http://127.0.0.1:7999';
@@ -264,6 +264,41 @@ describe('Codex', () => {
     expect(existsSync(join(home, '.config', 'carrybrain', 'mcp-token'))).toBe(false);
   });
 
+  it('offers to set the key in ~/.zshrc (no token in it), asks once, and uninstall puts the profile back exactly', async () => {
+    mkdirSync(join(home, '.codex'));
+    const ZSHRC = 'export PATH="$HOME/bin:$PATH"\n';
+    writeFileSync(join(home, '.zshrc'), ZSHRC);
+    const zsh = (h: string) => { const c = ctxFor(h); c.env.SHELL = '/bin/zsh'; return c; };
+    const asked: string[] = [];
+    const confirm = async (q: string) => { asked.push(q); return true; };
+    expect(await runInstall(zsh(home), ['codex'], { dry: false, confirm })).toBe(0);
+    expect(asked).toEqual([`Codex reads its CarryBrain key from ${CODEX_TOKEN_ENV}. Add one line to ~/.zshrc that sets it? (Y/n) `]);
+    const rc = read('.zshrc');
+    expect(rc.startsWith(ZSHRC)).toBe(true);
+    expect(rc).toContain(`export ${CODEX_TOKEN_ENV}="$(cat $HOME/.config/carrybrain/mcp-token 2>/dev/null)"\n${TOML_END}\n`);
+    expect(rc).not.toContain(TOKEN);
+    expect(out()).toContain('Open a new terminal before you start Codex');
+    expect(out()).not.toContain('Add this line to your shell profile');
+    // A second run keeps it as is and doesn't ask again.
+    await runInstall(zsh(home), ['codex'], { dry: false, confirm });
+    expect(asked.length).toBe(1);
+    expect(read('.zshrc')).toBe(rc);
+    await runUninstall(zsh(home), ['codex'], { dry: false });
+    expect(read('.zshrc')).toBe(ZSHRC);
+  });
+
+  it('a no, another shell or --inline-token: the profile is untouched and the line is printed instead', async () => {
+    mkdirSync(join(home, '.codex'));
+    const c = ctxFor(home); c.env.SHELL = '/bin/zsh';
+    await runInstall(c, ['codex'], { dry: false, confirm: async () => false });
+    expect(existsSync(join(home, '.zshrc'))).toBe(false);
+    expect(out()).toContain('Add this line to your shell profile');
+    const fish = ctxFor(home); fish.env.SHELL = '/usr/bin/fish';
+    let asked = 0;
+    await runInstall(fish, ['codex'], { dry: false, confirm: async () => { asked++; return true; } });
+    expect(asked).toBe(0);
+  });
+
   it('applyTomlBlock: refuses a half block; removes exactly what it added', () => {
     expect(() => applyTomlBlock('# carrybrain:start\n[x]\n', 'B')).toThrow(/incomplete/);
     const added = applyTomlBlock('a = 1', '# carrybrain:start (x)\n[mcp_servers.carrybrain]\n# carrybrain:end')!;
@@ -424,6 +459,16 @@ describe('dry run, tokens and status', () => {
 });
 
 // ---------------------------------------------------------------- the hook itself, against a real server
+
+describe('carrybrain setup', () => {
+  it('without a terminal it explains and changes nothing, from npx too', async () => {
+    const signIn = async () => { throw new Error('must not sign in'); };
+    expect(await runSetup(ctxFor(home), [], { interactive: false, signIn })).toBe(1);
+    expect(await runSetup(ctxFor(home, { ephemeral: '/x/_npx/1/carrybrain.js' }), [], { interactive: false, signIn })).toBe(1);
+    expect(out()).toContain('run it in a terminal');
+    expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
+  });
+});
 
 describe('carrybrain brief --hook', () => {
   let dir: string;

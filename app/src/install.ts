@@ -451,6 +451,8 @@ export interface InstallOpts {
   signIn?: () => Promise<number>;
   /** The computer's name in each agent's key ("Claude Code on <hostname>"). */
   hostname?: string;
+  /** Codex: also put the line that sets CARRYBRAIN_MCP_TOKEN in the shell profile (asked first, see runInstall). */
+  profile?: boolean;
 }
 
 interface Plan { agent: AgentInfo; changes: Change[]; notes: string[] }
@@ -597,6 +599,27 @@ function editToml(ctx: Ctx, file: string, block: string | null, o: WriteOpts): S
   return commit(ctx, file, before, applyTomlBlock(before.text, block, bak), o);
 }
 
+// ---- Codex's key in the shell profile: a marked block, like config.toml's, so uninstall removes exactly it.
+
+/** The profile a new terminal reads, by $SHELL: zsh ~/.zshrc, bash ~/.bashrc (~/.bash_profile on macOS). Else null. */
+export function shellProfile(ctx: Ctx): string | null {
+  if (ctx.platform === 'win32') return null;
+  const sh = (ctx.env.SHELL ?? '').split('/').pop();
+  if (sh === 'zsh') return join(ctx.env.ZDOTDIR || ctx.home, '.zshrc');
+  if (sh === 'bash') return join(ctx.home, ctx.platform === 'darwin' ? '.bash_profile' : '.bashrc');
+  return null;
+}
+const profileCandidates = (ctx: Ctx) => [...new Set([join(ctx.env.ZDOTDIR || ctx.home, '.zshrc'), join(ctx.home, '.bash_profile'), join(ctx.home, '.bashrc')])];
+/** No token in the profile: it reads the mode-600 file at each new shell. */
+const profileLine = (ctx: Ctx) => `export ${CODEX_TOKEN_ENV}="$(cat ${tilde(ctx, join(dirname(ctx.configPath), MCP_TOKEN_FILE)).replace(/^~/, '$HOME')} 2>/dev/null)"`;
+const profileBlock = (ctx: Ctx) => `${TOML_START}\n${profileLine(ctx)}\n${TOML_END}`;
+/** True when the profile already has our block (install then keeps it current without asking again). */
+export function profileHasBlock(ctx: Ctx): boolean {
+  const f = shellProfile(ctx);
+  if (!f) return false;
+  try { return readFileSync(f, 'utf8').includes(TOML_START.split(' (')[0]); } catch { return false; }
+}
+
 function installCodex(ctx: Ctx, s: Server, o: InstallOpts): Plan {
   const p = paths(ctx);
   const changes: Change[] = [];
@@ -614,7 +637,13 @@ function installCodex(ctx: Ctx, s: Server, o: InstallOpts): Plan {
     // Written directly (mode 600), with no .carrybrain.bak: a backup would keep an old token after uninstall.
     if (!o.dry && status !== 'unchanged') writePrivate(tokenFile, s.token + '\n');
     changes.push({ file: tokenFile, what: 'token for Codex (mode 600)', status });
-    if (ctx.env[CODEX_TOKEN_ENV] !== s.token) {
+    const profile = o.profile ? shellProfile(ctx) : null;
+    if (profile) {
+      const st = step(ctx, profile, `sets ${CODEX_TOKEN_ENV} for Codex`, () => editToml(ctx, profile, profileBlock(ctx), { dry: o.dry }),
+        () => [`Add to ${tilde(ctx, profile)}:`, `  ${profileLine(ctx)}`]);
+      changes.push(st);
+      if (ctx.env[CODEX_TOKEN_ENV] !== s.token && st.status !== 'refused') notes.push('Open a new terminal before you start Codex, so it has the key.');
+    } else if (ctx.env[CODEX_TOKEN_ENV] !== s.token) {
       notes.push(`Codex reads the token from ${CODEX_TOKEN_ENV}. Add this line to your shell profile, then restart Codex:`,
         `  export ${CODEX_TOKEN_ENV}="$(cat ${tilde(ctx, tokenFile)})"`,
         '  (Or run carrybrain install codex --inline-token to put the token in config.toml instead.)');
@@ -631,6 +660,11 @@ function installCodex(ctx: Ctx, s: Server, o: InstallOpts): Plan {
 function uninstallCodex(ctx: Ctx, o: InstallOpts): Plan {
   const p = paths(ctx);
   const changes: Change[] = [];
+  for (const f of profileCandidates(ctx)) {
+    const c = step(ctx, f, `the ${CODEX_TOKEN_ENV} line`, () => editToml(ctx, f, null, { dry: o.dry, uninstall: true }),
+      () => [`Remove the lines from "${TOML_START.split(' (')[0]}" to "${TOML_END}" in ${tilde(ctx, f)}.`]);
+    if (c.status !== 'absent' && c.status !== 'unchanged') changes.push(c);
+  }
   changes.push(step(ctx, p.codexConfig, 'MCP server', () => editToml(ctx, p.codexConfig, null, { dry: o.dry, uninstall: true }),
     () => [`Remove the lines from "${TOML_START.split(' (')[0]}" to "${TOML_END}" in ${tilde(ctx, p.codexConfig)}.`]));
   const tokenFile = join(dirname(ctx.configPath), MCP_TOKEN_FILE);
@@ -968,6 +1002,13 @@ export async function runInstall(ctx: Ctx, names: string[], o: InstallOpts): Pro
       const code = await o.signIn();
       if (code !== 0) return code;
       ctx.log('');
+    }
+  }
+  // Codex reads its key from an environment variable: offer to set it in the shell profile (no token in that file).
+  if (auto.some((a) => a.id === 'codex') && !o.inlineToken && !o.dry && shellProfile(ctx)) {
+    if (profileHasBlock(ctx)) o = { ...o, profile: true };
+    else if (o.confirm && o.profile === undefined) {
+      o = { ...o, profile: await o.confirm(`Codex reads its CarryBrain key from ${CODEX_TOKEN_ENV}. Add one line to ${tilde(ctx, shellProfile(ctx)!)} that sets it? (Y/n) `) };
     }
   }
   const plans: Plan[] = [];

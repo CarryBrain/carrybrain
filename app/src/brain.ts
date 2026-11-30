@@ -49,6 +49,9 @@ export const SEARCH_RESULTS = 50;
 /** Read-only actions: never bump anything, pruned after EVENT_RETENTION_DAYS. */
 export const READ_ACTIONS = ['read_brief', 'sync', 'search', 'list_skills', 'read_skill', 'list_routines'] as const;
 export const MAX_SAVE_MANY = 200;
+/** The Live card asks for this many recent events by default, and never more than ACTIVITY_MAX. */
+export const ACTIVITY_DEFAULT = 20;
+export const ACTIVITY_MAX = 50;
 /** save with items and Jev judges items one by one; past this budget the rest of the batch uses the rules. */
 export const JUDGE_BATCH_BUDGET_MS = 20_000;
 /** Import from the web UI (spec 6.10): at most this many facts and skills per request. */
@@ -84,6 +87,12 @@ export interface AgentSummary {
   can_mint?: number; parent_id?: number | null;
   activity: { kind: 'handoff_left' | 'handoff_picked_up' | 'not_reading' | 'counts' | 'quiet'; days?: number };
 }
+
+/** One line of the Live card (Brain.activity). */
+export type ActivityEvent =
+  | { id: number; kind: 'read' | 'search'; at: string; agent: { id: number; name: string; kind: AgentKind; revoked: boolean }; count: number }
+  | { id: number; kind: 'save'; at: string; agent: { id: number; name: string; kind: AgentKind; revoked: boolean };
+      fact: { id: number; status: Status; topic: string; text: string | null } | null; merged: boolean };
 
 export interface FactRow {
   id: number; text: string; norm: string; topic: string; pinned: number; status: Status; action: 'save' | 'forget';
@@ -415,6 +424,40 @@ export class Brain {
         : { kind: 'quiet' };
       return { ...r, active: !r.revoked_at && !!r.last_seen_at && Date.parse(r.last_seen_at) >= activeSince, activity } as AgentSummary;
     });
+  }
+
+  /**
+   * The Brain page's Live card (spec 7.2): the newest agent reads and saves, from the events log. Nothing new is
+   * written for it: reads are already logged at most once a minute per agent and kind (logRead), saves once each.
+   * A save shows its text only while the fact is live or was replaced; a held one says it waits, others say nothing.
+   * Revoked agents keep their history here (and can't add to it).
+   */
+  activity(opts: { limit?: number } = {}): { events: ActivityEvent[] } {
+    const limit = Math.min(Math.max(Math.floor(Number(opts.limit) || ACTIVITY_DEFAULT), 1), ACTIVITY_MAX);
+    const rows = this.db.prepare(`
+      SELECT e.id, e.action, e.at, e.detail, e.fact_id, a.id AS agent_id, a.name, a.kind, a.revoked_at, f.text, f.status, f.topic
+      FROM events e JOIN agents a ON a.id = e.agent_id LEFT JOIN facts f ON f.id = e.fact_id
+      WHERE e.action IN ('read_brief', 'sync', 'search', 'save') AND e.undone_at IS NULL
+      ORDER BY e.id DESC LIMIT ?`).all(limit) as Array<{
+      id: number; action: string; at: string; detail: string | null; fact_id: number | null; agent_id: number; name: string; kind: AgentKind;
+      revoked_at: string | null; text: string | null; status: Status | null; topic: string | null;
+    }>;
+    const events = rows.map((r): ActivityEvent => {
+      let detail: EventDetail = {};
+      try { detail = r.detail ? JSON.parse(r.detail) : {}; } catch { /* an old row */ }
+      const agent = { id: r.agent_id, name: r.name, kind: r.kind, revoked: !!r.revoked_at };
+      if (r.action !== 'save') {
+        return { id: r.id, kind: r.action === 'search' ? 'search' : 'read', at: r.at, agent, count: Number(detail.count ?? 0) };
+      }
+      const shown = r.status === 'live' || r.status === 'replaced';
+      return {
+        id: r.id, kind: 'save', at: r.at, agent,
+        fact: r.fact_id === null ? null : { id: r.fact_id, status: r.status ?? 'live', topic: r.topic ?? '', text: shown ? r.text : null },
+        // A save that matched a fact already known adds a source to it instead of a new line.
+        merged: detail.source_id !== undefined,
+      };
+    });
+    return { events };
   }
 
   publicAgent(a: AgentRow) {

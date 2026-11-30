@@ -43,11 +43,15 @@ describe('Workers: text brief and scan drafts', () => {
     const { id, url } = await made.json() as any;
     expect(url).toBe(`${BASE}/#/more/import/scan/${id}`);
     expect(await sql((db) => db.prepare("SELECT COUNT(*) FROM facts WHERE text LIKE 'Deploy with%'").pluck().get())).toBe(0);
+    const latest = await api(cookie, 'GET', '/import-drafts');
+    expect(latest.body).toMatchObject({ draft: { id, items: 1, agent: { name: 'Claude Code' } }, waiting: 1 });
+    expect(latest.body.draft.files).toBeUndefined();
     const got = await api(cookie, 'GET', `/import-drafts/${id}`);
     expect(got.body.files[0].items[0].text).toBe('Deploy with npm run deploy');
     // Expired drafts are pruned.
     await sql((db) => db.prepare('UPDATE import_drafts SET expires_at = ?').run('2000-01-01T00:00:00.000Z'));
     expect((await api(cookie, 'GET', `/import-drafts/${id}`)).status).toBe(404);
     expect(await sql((db) => db.prepare('SELECT COUNT(*) FROM import_drafts').pluck().get())).toBe(0);
+    expect((await api(cookie, 'GET', '/import-drafts')).body).toEqual({ draft: null, waiting: 0 });
   });
 });

@@ -125,6 +125,12 @@ export const api = {
     return request('GET', `/agents${qs({ today_since: midnight.toISOString() })}`);
   },
 
+  /** Recent agent reads and saves, newest first, for the Brain page's Live card. An older server has none. */
+  activity: () => request('GET', '/activity').catch((e) => {
+    if (e.status === 404) return { events: [] };
+    throw e;
+  }),
+
   // A server started before phase 3a has no /handoffs yet (web/ is served from disk, so the UI can be newer).
   handoffs: () => request('GET', '/handoffs').catch((e) => {
     if (e.status === 404) return { active: [], held: [], recent: [] };
@@ -155,6 +161,11 @@ export const api = {
   // Scan drafts (spec 6.22): what carrybrain scan found, loaded into the preview, removed after Save or Cancel.
   importDraft: (id) => request('GET', `/import-drafts/${encodeURIComponent(id)}`),
   deleteDraft: (id) => request('DELETE', `/import-drafts/${encodeURIComponent(id)}`),
+  /** The newest scan still waiting ({ draft: { id, items } | null }), for the first run. An older server has no list. */
+  latestDraft: () => request('GET', '/import-drafts').catch((e) => {
+    if (e.status === 404) return { draft: null, waiting: 0 };
+    throw e;
+  }),
 
   // Restore a day (src/restore.ts). The restore itself never waits out a 503: its own screen says what happened.
   restorePoints: () => request('GET', '/restore-points'),

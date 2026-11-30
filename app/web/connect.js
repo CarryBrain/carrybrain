@@ -48,14 +48,16 @@ export function rowStatus(row, agents, hooks = []) {
   const mine = live(agents).filter((a) => a.kind === row.kind);
   // OpenBot: no session it started has read the brain yet, but the tools its teammates run do.
   if (row.via && hooks.some((x) => row.via.includes(x.client) && ids.has(x.agent_id))) return { state: 'via', text: 'Via Claude Code / Codex' };
-  if (mine.length && (row.prompt || mine.some((a) => a.last_seen_at))) return { state: 'asked', text: 'Reads when asked' };
+  if (mine.some((a) => a.last_seen_at)) return { state: 'asked', text: 'Reads when asked' };
+  // A key made for a cloud agent that never used it: the manual flow was left half way.
+  if (row.prompt && mine.length) return { state: 'pending', text: 'Not finished' };
   return { state: 'off', text: 'Not connected' };
 }
 
-const pill = (s) => h('span', { class: `pill pill-${s.state}` }, s.state === 'off' || s.state === 'via' ? null : h('span', { class: 'pill-dot', 'aria-hidden': 'true' }), s.text);
+const pill = (s) => h('span', { class: `pill pill-${s.state}` }, ['off', 'via', 'pending'].includes(s.state) ? null : h('span', { class: 'pill-dot', 'aria-hidden': 'true' }), s.text);
 
 /** A Copy button that says "Copied" for a moment. */
-function copyButton(text, label = 'Copy', cls = 'btn btn-copy') {
+export function copyButton(text, label = 'Copy', cls = 'btn btn-copy') {
   return h('button', {
     type: 'button', class: cls,
     onclick: async (e) => {
@@ -70,9 +72,15 @@ function copyButton(text, label = 'Copy', cls = 'btn btn-copy') {
   }, label, icon('copy', 14));
 }
 
-const command = (text, label) => h('div', { class: 'cmd' },
+const command = (text, label, main = false) => h('div', { class: `cmd${main ? ' cmd-main' : ''}` },
   h('code', { class: 'cmd-text', 'aria-label': label ?? 'Command' }, text),
-  copyButton(text));
+  copyButton(text, 'Copy', main ? 'btn btn-copy btn-copy-main' : 'btn btn-copy'));
+
+/** The one command for a new user: npx installs the CLI, signs in, connects every agent, offers the scan. */
+export const setupCommand = (base) => (!base || base === 'https://app.carrybrain.com' ? 'npx @carrybrain/cli' : `npx @carrybrain/cli setup --url ${base}`);
+
+/** The setup command with its Copy button, for pages outside Connect (the empty brain). */
+export const setupBox = (base = location.origin) => command(setupCommand(base), 'Setup command', true);
 
 export async function renderConnect(main, { rest }) {
   if (rest[0] === 'new') return renderFlow(main, rest[1]);
@@ -101,7 +109,7 @@ async function renderList(main) {
   }
 
   function rowEl(r, agents, d) {
-    const s = r.agent ? { state: 'asked', text: 'Reads when asked' } : rowStatus(r, agents, d.hooks);
+    const s = r.agent ? (r.agent.last_seen_at ? { state: 'asked', text: 'Reads when asked' } : { state: 'pending', text: 'Not finished' }) : rowStatus(r, agents, d.hooks);
     const mine = r.agent ? [r.agent] : live(agents).filter((a) => a.kind === r.kind);
     const newest = mine.slice().sort((a, b) => String(b.last_read_at ?? b.last_seen_at ?? '').localeCompare(String(a.last_read_at ?? a.last_seen_at ?? '')))[0];
     const act = newest ? activityLine(newest) : null;
@@ -121,12 +129,20 @@ async function renderList(main) {
   }
   paint();
 
+  const other = cliHelp(data, null);
+  const step = (ico, n, text) => h('li', {}, icon(ico, 22), h('span', { class: 'connect-num', 'aria-hidden': 'true' }, String(n)), h('span', {}, text));
   main.replaceChildren(h('div', { class: 'page connect-page' },
-    h('h1', { class: 'connect-title' }, 'Connect an agent'),
-    h('div', { class: 'connect-cmd' }, command('carrybrain install', 'Install command'),
-      h('p', { class: 'connect-cmd-sub' }, 'Finds your agents and connects them all')),
+    h('h1', { class: 'connect-title' }, 'Connect your agents'),
+    h('p', { class: 'connect-lede' }, 'One command. It signs you in, connects every agent it finds, and brings in what they already know.'),
+    h('div', { class: 'connect-cmd' }, command(setupCommand(data.public_url || location.origin), 'Setup command', true)),
+    h('ol', { class: 'connect-steps', 'aria-label': 'What it does' },
+      step('browser', 1, 'Approve the code in your browser'),
+      step('code', 2, 'Connect Claude Code, Codex, Cursor'),
+      step('database', 3, 'Bring in what they know')),
+    h('p', { class: 'connect-alt' }, 'Prefer steps? ',
+      h('a', { href: '#other-ways', onclick: (e) => { e.preventDefault(); other.open = true; other.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 'Other ways to connect')),
     list,
-    cliHelp(data, null)));
+    other));
 
   // Pills stay honest while the page is open (a visible tab only).
   const timer = setInterval(async () => {
@@ -162,10 +178,10 @@ function cliHelp(data, row) {
     },
   }, row && !row.via ? `Create a key for ${row.name}` : 'Create a sign-in key');
   return h('details', { class: 'other-ways' },
-    h('summary', {}, row ? 'Other ways to connect' : 'First time? Get the CLI'),
+    h('summary', {}, 'Other ways to connect'),
     h('div', { class: 'other-body' },
       h('h2', { class: 'other-h' }, '1. Get the CLI'),
-      h('p', { class: 'muted' }, 'Install it once with npm (Node 22 or newer). It gives you the carrybrain command.'),
+      h('p', { class: 'muted' }, 'Install it once with npm (Node 22 or newer). It gives you the carrybrain command. Or run npx @carrybrain/cli, which does all three steps.'),
       command('npm install -g @carrybrain/cli', 'Install the CLI'),
       h('p', { class: 'fineprint' }, 'Or build it from the repo: packages/cli in ',
         h('a', { href: 'https://github.com/carrybrain/carrybrain', target: '_blank', rel: 'noopener' }, 'github.com/carrybrain/carrybrain'), '.'),
@@ -193,6 +209,25 @@ function cliHelp(data, row) {
 
 // ---------------------------------------------------------------- A: one agent
 
+/**
+ * A cloud agent whose key was made but never used (the manual flow left half way). Its key was shown only once, so
+ * finishing means a fresh key: Start over revokes the unused ones and opens the flow again.
+ */
+function startOver(row, data, then) {
+  const unused = live(data.agents).filter((a) => a.kind === row.kind && !a.last_seen_at);
+  const btn = h('button', {
+    type: 'button', class: 'btn btn-main',
+    onclick: async () => {
+      btn.disabled = true;
+      try { for (const a of unused) await api.revokeAgent(a.id); then(); } catch (e) { toast(e.message, { error: true }); btn.disabled = false; }
+    },
+  }, 'Start over');
+  return h('div', {},
+    h('p', { class: 'conn-step' }, `You made a key for ${row.name}, but it hasn't used it yet.`),
+    h('p', { class: 'muted' }, 'Start over to get a new key and the steps again. The unused key is removed.'),
+    btn);
+}
+
 async function renderAgent(main, row) {
   main.replaceChildren(h('div', { class: 'page page-narrow' }, loading()));
   let data = await api.agents();
@@ -211,7 +246,8 @@ async function renderAgent(main, row) {
       card.replaceChildren(head,
         h('p', { class: 'conn-one-lede' }, `${row.name} runs in the cloud, so it can't run a hook. It reads your brain when you ask.`),
         h('div', { class: 'conn-state' }, pill(s)),
-        s.state === 'off'
+        s.state === 'pending' ? startOver(row, data, () => { location.hash = `#/connect/new/${row.kind}`; })
+        : s.state === 'off'
           ? h('a', { class: 'btn btn-main', href: `#/connect/new/${row.kind}` }, `Connect ${row.name}`)
           : h('div', {}, h('p', { class: 'conn-step' }, 'Start a chat with this, so it reads your brain first'), command(data.read_prompt, 'Prompt'),
             h('p', { class: 'fineprint conn-note' }, h('a', { href: `#/connect/new/${row.kind}` }, `Connect another ${row.name}`))));
@@ -225,6 +261,7 @@ async function renderAgent(main, row) {
       row.lede ? h('p', { class: 'conn-one-lede' }, row.lede) : null,
       h('p', { class: 'conn-step' }, 'Run this once in your terminal'),
       command(`carrybrain install ${row.id}`, 'Install command'),
+      h('p', { class: 'fineprint conn-note' }, 'No carrybrain command yet? Run ', h('code', {}, setupCommand(data.public_url || location.origin)), ' instead: it installs it and connects every agent it finds.'),
       h('ul', { class: 'conn-checks' }, checks.map((c) => h('li', {}, icon('check', 18), c))),
       row.note ? h('p', { class: 'fineprint conn-note' }, row.note) : null,
       row.rule && data.house_rule ? h('div', {}, h('p', { class: 'conn-step' }, "Paste this into each teammate's instructions"), command(data.house_rule, 'House rule')) : null,

@@ -11,14 +11,14 @@ This is the CarryBrain CLI. It connects your agents, moves in what they already 
 Node 22 or newer:
 
 ```sh
-npm install -g @carrybrain/cli
-carrybrain login
-carrybrain install
+npx @carrybrain/cli
 ```
 
-That's it. `login` shows a code and opens CarryBrain in your browser: approve this computer there. `install` finds your agents and connects each one. Start a new session in any of them and it reads your brain first.
+That's it. It asks to install the `carrybrain` command for good, then shows a code to approve in your browser, connects every agent it finds and offers to bring in what they already know (nothing is sent until you say yes). Start a new session in any agent and it reads your brain first.
 
-For a self-hosted brain, sign in with its address: `carrybrain login --url http://localhost:7411`.
+Already installed? `carrybrain setup` does the same. Step by step: `npm install -g @carrybrain/cli`, `carrybrain login`, `carrybrain install`, `carrybrain scan`.
+
+For a self-hosted brain, add its address: `npx @carrybrain/cli setup --url http://localhost:7411`.
 
 > The npm name `carrybrain` belongs to an unrelated package. This one is `@carrybrain/cli`.
 
@@ -66,7 +66,7 @@ If the markers are broken, the file is skipped and nothing is overwritten.
 
 ## Install once, not with npx
 
-Run `install` from the global install. Hooks call the CLI on every session, and npx keeps it in a cache that npm can delete. So `npx @carrybrain/cli install` stops with: "Install it first: npm install -g @carrybrain/cli, then run carrybrain install". After a global install, the hooks run the absolute path of `carrybrain`, which `npm update -g @carrybrain/cli` keeps in place.
+Hooks call the CLI on every session, and npx keeps it in a cache that npm can delete. So `npx @carrybrain/cli` (setup) first installs it globally, after asking, and `npx @carrybrain/cli install` stops with: "Install it first: npm install -g @carrybrain/cli, then run carrybrain install". After a global install, the hooks run the absolute path of `carrybrain`, which `npm update -g @carrybrain/cli` keeps in place.
 
 Everything else works with npx too, for example `npx @carrybrain/cli sync`.
 

@@ -132,6 +132,23 @@ export function getDraft(brain: Brain, id: string): DraftView {
   };
 }
 
+/**
+ * GET /api/import-drafts (owner session): the newest scan still waiting, without its contents, for the Brain page's
+ * first run ("We found 23 things your agents already know"). null when none waits.
+ */
+export function latestDraft(brain: Brain): { draft: { id: string; created_at: string; expires_at: string; items: number; agent: { id: number; name: string; kind: string } | null } | null; waiting: number } {
+  pruneDrafts(brain);
+  const rows = brain.db.prepare('SELECT id, agent_id, created_at, expires_at, items FROM import_drafts ORDER BY created_at DESC, rowid DESC').all() as
+    Array<{ id: string; agent_id: number; created_at: string; expires_at: string; items: number }>;
+  const row = rows[0];
+  if (!row) return { draft: null, waiting: 0 };
+  const a = brain.getAgent(row.agent_id);
+  return {
+    draft: { id: row.id, created_at: row.created_at, expires_at: row.expires_at, items: row.items, agent: a ? { id: a.id, name: a.name, kind: a.kind } : null },
+    waiting: rows.length,
+  };
+}
+
 /** DELETE /api/import-drafts/:id (owner session): after Save or Cancel. */
 export function deleteDraft(brain: Brain, id: string): { deleted: boolean } {
   if (!DRAFT_ID.test(id)) return { deleted: false };

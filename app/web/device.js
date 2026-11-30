@@ -148,7 +148,7 @@ export function renderDevice(main) {
     card.replaceChildren(title('Computer connected'),
       h('p', { class: 'conn-done device-done', role: 'status' }, h('span', { class: 'conn-done-mark' }, icon('check', 16)),
         `${r.name ?? 'It'} can ${r.scope === 'read' ? 'read' : 'read and save to'} your brain. Go back to your terminal.`),
-      h('p', { class: 'conn-step' }, 'Next, in that terminal'),
+      h('p', { class: 'muted' }, 'Started with npx @carrybrain/cli or carrybrain setup? It carries on by itself. After carrybrain login, run this next:'),
       h('div', { class: 'cmd' }, h('code', { class: 'cmd-text', 'aria-label': 'Install command' }, cmd),
         h('button', {
           type: 'button', class: 'btn btn-copy',

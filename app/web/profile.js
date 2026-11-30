@@ -1,0 +1,93 @@
+// "What your agents know about you" (spec 7.2, round-11 pick 3B): the Brain page's default view groups the topics
+// into a few sections, and a disagreement between agents is asked as one question with one-tap answers.
+// Only helpers without DOM here (test/profile.test.ts runs them in Node); brain.js draws them.
+
+import { shortDate } from './ui.js';
+
+/** The sections, in order. Topics no section claims go to Other: a fact is never hidden. */
+export const SECTIONS = [
+  { key: 'who', title: 'Who you are', icon: 'user' },
+  { key: 'how', title: 'How you work', icon: 'bolt' },
+  { key: 'projects', title: 'Projects', icon: 'layers' },
+  { key: 'stack', title: 'Stack', icon: 'code' },
+  { key: 'rules', title: 'Rules', icon: 'file' },
+  { key: 'other', title: 'Other', icon: 'folder' },
+];
+
+const EXACT = {
+  who: ['about me', 'about', 'me', 'personal', 'profile', 'bio', 'identity', 'user', 'background', 'family', 'people', 'location'],
+  how: ['style', 'preferences', 'preference', 'workflow', 'process', 'habits', 'communication', 'writing', 'conventions',
+    'code style', 'git', 'testing', 'review', 'feedback', 'tone', 'answers'],
+  projects: ['projects', 'project', 'clients', 'client', 'work', 'goals', 'roadmap', 'business', 'customers'],
+  stack: ['stack', 'tools', 'tooling', 'tech', 'infra', 'infrastructure', 'languages', 'frameworks', 'dependencies', 'deploy',
+    'deployment', 'database', 'hosting', 'environment', 'setup', 'packages'],
+  rules: ['rules', 'rule', 'house rules', 'guidelines', 'policy', 'policies', 'security', 'constraints', 'never', 'always', 'privacy'],
+};
+const LOOSE = [
+  ['who', /\babout\b|personal|\bbio\b/],
+  ['rules', /rule|polic|guideline|security|privacy/],
+  ['how', /style|prefer|workflow|habit|convention/],
+  ['projects', /project|client|customer/],
+  ['stack', /stack|tool|tech|infra|deploy|language|framework|database/],
+];
+
+/** Which section a topic belongs to ('who', 'how', 'projects', 'stack', 'rules' or 'other'). */
+export function sectionFor(topic) {
+  const t = String(topic ?? '').trim().toLowerCase();
+  for (const [key, list] of Object.entries(EXACT)) if (list.includes(t)) return key;
+  for (const [key, re] of LOOSE) if (re.test(t)) return key;
+  return 'other';
+}
+
+/**
+ * Everything's data (each topic's first facts, and every topic's count) as sections: only those with facts, in
+ * SECTIONS order, each with its topics in the server's order and their facts.
+ */
+export function groupProfile(data) {
+  const byTopic = new Map();
+  for (const f of data.facts ?? []) {
+    if (!byTopic.has(f.topic)) byTopic.set(f.topic, []);
+    byTopic.get(f.topic).push(f);
+  }
+  const out = SECTIONS.map((s) => ({ ...s, topics: [], facts: [], total: 0 }));
+  const at = new Map(out.map((s) => [s.key, s]));
+  for (const t of data.topics ?? []) {
+    if (!t.count) continue;
+    const s = at.get(sectionFor(t.topic));
+    const facts = byTopic.get(t.topic) ?? [];
+    s.topics.push({ topic: t.topic, count: t.count, shown: facts.length });
+    s.facts.push(...facts);
+    s.total += t.count;
+  }
+  return out.filter((s) => s.total > 0);
+}
+
+const words = (text) => String(text ?? '').split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).filter(Boolean);
+
+/**
+ * Two facts that disagree, as short answers: "Client reports are in EUR" and "… in USD" -> { a: 'EUR', b: 'USD' }.
+ * null when the difference isn't a few words, so the card shows both sentences instead.
+ */
+export function conflictLabels(a, b) {
+  const wa = words(a);
+  const wb = words(b);
+  const la = new Set(wa.map((w) => w.toLowerCase()));
+  const lb = new Set(wb.map((w) => w.toLowerCase()));
+  const onlyA = wa.filter((w) => !lb.has(w.toLowerCase()));
+  const onlyB = wb.filter((w) => !la.has(w.toLowerCase()));
+  const ok = (xs) => xs.length >= 1 && xs.length <= 3 && xs.join(' ').length <= 24;
+  if (!ok(onlyA) || !ok(onlyB)) return null;
+  return { a: onlyA.join(' '), b: onlyB.join(' ') };
+}
+
+/** A source chip's age: "now", "5m", "3h", "2d", "3w", then "28 Nov". */
+export function age(iso, now = new Date()) {
+  if (!iso) return '';
+  const secs = Math.max(0, (now - new Date(iso)) / 1000);
+  if (secs < 60) return 'now';
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`;
+  if (secs < 86_400) return `${Math.floor(secs / 3600)}h`;
+  if (secs < 7 * 86_400) return `${Math.floor(secs / 86_400)}d`;
+  if (secs < 35 * 86_400) return `${Math.floor(secs / (7 * 86_400))}w`;
+  return shortDate(iso, now);
+}

@@ -9,7 +9,7 @@ declare const __CLI_VERSION__: string;
 
 const HELP = `carrybrain ${__CLI_VERSION__}: one brain, every agent you connect shares it.
 
-  Start here: carrybrain login, then carrybrain install.
+  Start here: carrybrain setup (or npx @carrybrain/cli). It signs you in and connects your agents.
 
 ${CLIENT_HELP}
 
@@ -47,9 +47,12 @@ function fail(e: unknown) {
 }
 
 async function main(argv: string[]) {
+  // No command (npx @carrybrain/cli, or only flags such as --url): the one-command setup in a terminal. Piped or in
+  // CI, with nothing at all: the help.
+  const onlyFlags = argv.length > 0 && argv[0].startsWith('-') && !['--help', '-h', '--version', '-v'].includes(argv[0]);
+  if ((!argv.length && process.stdin.isTTY && process.stdout.isTTY) || onlyFlags) argv = ['setup', ...argv];
   const [cmd] = argv;
   const args = argv.slice(1);
-
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') return console.log(HELP);
   if (cmd === 'version' || cmd === '--version' || cmd === '-v') return console.log(__CLI_VERSION__);
 

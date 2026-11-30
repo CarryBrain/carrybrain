@@ -1,9 +1,12 @@
 // Brain screen: topic sidebar, "needs a look" bar, the list of facts, and the fact detail panel.
 
 import { api } from './api.js';
-import { setNeedsALook } from './app.js';
+import { rerender, setNeedsALook } from './app.js';
+import { isEmpty, readFlag, renderFirstRun, showFirstRun } from './firstrun.js';
+import { LIVE_POLL_MS, NEW_FOR_MS, newlySaved, paintLive } from './live.js';
+import { age, conflictLabels, groupProfile } from './profile.js';
 import {
-  CLIENTS, ago, day, errorBox, h, icon, loading, mark, monthYear, plural, shortDate, sourceKindLabel, toast, topicLabel,
+  ago, day, errorBox, h, icon, loading, mark, monthYear, plural, shortDate, sourceKindLabel, toast, topicLabel,
 } from './ui.js';
 import { renderMarkdown } from './md.js';
 
@@ -16,27 +19,35 @@ const state = { q: '', reviewOpen: false, reviewIndex: 0, focus: null };
 const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_MIN = 2;
 
+/** fact id -> until (ms): facts an agent saved while the page was open, shown with a "New" tag (Live card). */
+const fresh = new Map();
+
 const TOPIC_ICON = { stack: 'layers', style: 'list', clients: 'clipboard', projects: 'folder', 'about me': 'user' };
+/** The default view's heading (round-11 pick 3B); a topic page is titled by its topic. */
+const PROFILE_TITLE = 'What your agents know about you';
+/** The profile shows this many facts per section; the rest are a click away on the topic pages. */
+const SECTION_FACTS = 6;
 
 export async function renderBrain(main, { rest }) {
   const topic = rest[0] ? decodeURIComponent(rest[0]) : null;
   main.replaceChildren(h('div', { class: 'page' }, loading('Loading your brain…')));
 
   if (state.q.length < SEARCH_MIN) state.q = '';
-  const [agentsRes, data, handoffsRes] = await Promise.all([api.agents(), api.brain({ topic }), api.handoffs()]);
-  const liveAgents = agentsRes.agents.filter((a) => !a.revoked_at);
+  const [agentsRes, data, handoffsRes, activityRes] = await Promise.all([api.agents(), api.brain({ topic }), api.handoffs(), api.activity().catch(() => ({ events: [] }))]);
   setNeedsALook(data.needs_a_look);
 
-  if (!liveAgents.length && data.total === 0 && !data.needs_a_look && !handoffsRes.active.length && !data.skills_count && !data.routines_count) {
-    main.replaceChildren(emptyState());
-    return null;
+  // First run (round-11 pick 2B): an empty brain, or a setup still open in this browser, follows the terminal.
+  if (!topic && showFirstRun({ empty: isEmpty(data, handoffsRes), stored: readFlag() })) {
+    return renderFirstRun(main, { agentsRes, data, onNeeds: setNeedsALook, onDone: rerender });
   }
 
   // ---------------------------------------------------------------- layout
   const sidebar = h('nav', { class: 'topics', 'aria-label': 'Topics' });
+  const liveSlot = h('div', { class: 'live-slot' });
   const progress = h('div', { class: 'progress-slot' });
   const bar = h('div', { class: 'needs-slot' });
-  const title = h('h1', { class: 'brain-title', tabindex: '-1' }, topic ? topicLabel(topic) : 'Everything');
+  const conflictSlot = h('div', { class: 'conflict-slot' });
+  const title = h('h1', { class: `brain-title${topic ? '' : ' brain-title-profile'}`, tabindex: '-1' }, topic ? topicLabel(topic) : PROFILE_TITLE);
   const search = h('input', {
     type: 'search', class: 'search-input', placeholder: 'Search…', 'aria-label': 'Search what your brain knows',
     value: state.q, autocomplete: 'off',
@@ -48,11 +59,13 @@ export async function renderBrain(main, { rest }) {
   main.replaceChildren(h('div', { class: 'brain' },
     sidebar,
     h('section', { class: 'brain-main', 'aria-labelledby': 'brain-title' },
+      liveSlot,
       progress,
       bar,
       h('div', { class: 'brain-head' },
         Object.assign(title, { id: 'brain-title' }),
         h('label', { class: 'search' }, icon('search'), search)),
+      conflictSlot,
       list)),
   drawerRoot);
 
@@ -61,9 +74,12 @@ export async function renderBrain(main, { rest }) {
   let current = data;
   let found = null;
   let handoffs = handoffsRes;
+  // The profile's "Needs a look" question: held saves that disagree with a live fact (from /api/review).
+  let conflicts = [];
   let timer;
   let asked = 0;
   if (state.q) void runSearch();
+  await loadConflicts();
   search.addEventListener('input', () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -87,9 +103,17 @@ export async function renderBrain(main, { rest }) {
     }
   }
 
+  async function loadConflicts() {
+    if (topic || !current.needs_a_look) { conflicts = []; return; }
+    try {
+      conflicts = (await api.review()).items.filter((it) => it.kind === 'save' && it.conflict && it.fact);
+    } catch { conflicts = []; } // the bar below still offers the review
+  }
+
   async function reload() {
     try {
       [current, handoffs] = await Promise.all([api.brain({ topic }), api.handoffs()]);
+      await loadConflicts();
       setNeedsALook(current.needs_a_look);
       if (state.q) await runSearch(); else paint();
     } catch (e) {
@@ -112,55 +136,56 @@ export async function renderBrain(main, { rest }) {
     paintSidebar(sidebar, current, topic);
     paintProgress(progress, handoffs.active, reload);
     paintBar(bar, current.needs_a_look, reload);
-    const shown = state.q && found ? { ...current, facts: found } : current;
-    paintList(list, shown, topic, (fact, row) => openDetail(drawerRoot, fact.id, row, reload), loadMore);
+    const openFact = (fact, row) => openDetail(drawerRoot, fact.id, row, reload);
+    const profile = !topic && !state.q;
+    paintConflicts(conflictSlot, profile ? conflicts : [], reload, () => { state.reviewOpen = true; state.reviewIndex = 0; state.focus = 'review'; paintBar(bar, current.needs_a_look, reload); bar.scrollIntoView?.({ block: 'nearest' }); });
+    if (profile && current.facts.length) paintProfile(list, current, openFact);
+    else {
+      const shown = state.q && found ? { ...current, facts: found } : current;
+      paintList(list, shown, topic, openFact, loadMore);
+    }
     // The last item was decided and the review closed: focus the page heading, not <body>.
     if (state.focus && !current.needs_a_look) { state.focus = null; title.focus(); }
   }
   paint();
 
-  return () => { clearTimeout(timer); drawerRoot.replaceChildren(); document.removeEventListener('keydown', drawerKeys); };
-}
-
-// ---------------------------------------------------------------- first run
-
-function emptyState() {
-  const marks = CLIENTS.filter((c) => c.kind !== 'other');
-  return h('div', { class: 'empty' },
-    h('div', { class: 'empty-art', 'aria-hidden': 'true' }, hubArt()),
-    h('h1', { class: 'empty-title' }, 'Your brain is empty'),
-    h('p', { class: 'empty-lede' }, 'Connect an agent and it hands over what it already knows.'),
-    h('a', { class: 'btn btn-main', href: '#/connect' }, 'Connect your first agent'),
-    h('ul', { class: 'works-with', 'aria-label': 'Works with' },
-      marks.map((c) => h('li', {}, mark(c.kind, c.name, 'xs'), c.name))));
-}
-
-function hubArt() {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 400 240');
-  svg.setAttribute('class', 'hub');
-  const pts = [[200, 34], [112, 76], [288, 76], [62, 180], [338, 180]];
-  for (const [x, y] of pts) {
-    const line = document.createElementNS(ns, 'line');
-    Object.entries({ x1: 200, y1: 190, x2: x, y2: y }).forEach(([k, v]) => line.setAttribute(k, v));
-    line.setAttribute('class', 'hub-line');
-    svg.append(line);
+  // The Live card (round-11 pick 1B): every LIVE_POLL_MS while the tab is visible. A fact an agent saves meanwhile
+  // reloads the list, where it shows with a "New" tag for NEW_FOR_MS.
+  let lastEvent = activityRes.events[0]?.id ?? 0;
+  let liveTimer = null;
+  let stopped = false;
+  paintLive(liveSlot, activityRes.events);
+  async function pollLive() {
+    if (stopped) return;
+    if (!document.hidden) {
+      try {
+        const r = await api.activity();
+        if (stopped) return;
+        const added = newlySaved(r.events, lastEvent);
+        lastEvent = r.events[0]?.id ?? lastEvent;
+        paintLive(liveSlot, r.events);
+        if (added.length) {
+          const until = Date.now() + NEW_FOR_MS;
+          for (const id of added) fresh.set(id, until);
+          await reload();
+          setTimeout(() => { if (!stopped && list.isConnected) paint(); }, NEW_FOR_MS + 200);
+        }
+      } catch { /* next tick */ }
+    }
+    if (!stopped) liveTimer = setTimeout(pollLive, LIVE_POLL_MS);
   }
-  for (const [x, y] of pts) {
-    const c = document.createElementNS(ns, 'circle');
-    Object.entries({ cx: x, cy: y, r: 28 }).forEach(([k, v]) => c.setAttribute(k, v));
-    c.setAttribute('class', 'hub-node');
-    svg.append(c);
-  }
-  const core = document.createElementNS(ns, 'circle');
-  Object.entries({ cx: 200, cy: 190, r: 38 }).forEach(([k, v]) => core.setAttribute(k, v));
-  core.setAttribute('class', 'hub-core');
-  svg.append(core);
-  const logo = document.createElementNS(ns, 'image');
-  Object.entries({ href: '/carrybrain-mark.svg', x: 177, y: 165, width: 46, height: 50 }).forEach(([k, v]) => logo.setAttribute(k, v));
-  svg.append(logo);
-  return svg;
+  const onVisible = () => { if (!document.hidden && !stopped) { clearTimeout(liveTimer); void pollLive(); } };
+  document.addEventListener('visibilitychange', onVisible);
+  liveTimer = setTimeout(pollLive, LIVE_POLL_MS);
+
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    clearTimeout(liveTimer);
+    document.removeEventListener('visibilitychange', onVisible);
+    drawerRoot.replaceChildren();
+    document.removeEventListener('keydown', drawerKeys);
+  };
 }
 
 // ---------------------------------------------------------------- sidebar
@@ -245,19 +270,95 @@ function paintList(el, data, topic, open, loadMore) {
 function factRow(f, open) {
   const who = f.source.agent_name ?? 'Unknown agent';
   const more = f.sources_count > 1 ? ` +${f.sources_count - 1} more` : '';
+  const isNew = (fresh.get(f.id) ?? 0) > Date.now();
   const row = h('button', {
-    type: 'button', class: 'fact-row',
+    type: 'button', class: `fact-row${isNew ? ' is-new' : ''}`,
     title: f.source.excerpt ? `“${f.source.excerpt}”` : null,
     // No aria-label: the visible text (fact, who, when) is the name, so speech users can say what they see.
   },
   mark(f.source.agent_kind, who),
   h('span', { class: 'fact-body' },
-    h('span', { class: 'fact-text' }, f.text, f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
+    h('span', { class: 'fact-text' }, f.text, isNew ? h('span', { class: 'tag-new' }, 'New') : null, f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
       f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
     f.changed_from ? h('span', { class: 'fact-changed' }, `changed from ${f.changed_from.text}`) : null),
   h('span', { class: 'fact-meta' }, `${who}${more} · ${day(f.created_at)}`));
   row.addEventListener('click', () => open(f, row));
   return row;
+}
+
+// ---------------------------------------------------------------- profile (round-11 pick 3B)
+
+/** The default view: Who you are, How you work, Projects, Stack, Rules and Other, each fact with its source chip. */
+function paintProfile(el, data, open) {
+  const sections = groupProfile(data);
+  el.replaceChildren(h('div', { class: 'profile' }, sections.map((s) => {
+    const facts = s.facts.slice(0, SECTION_FACTS);
+    const hidden = s.total - facts.length;
+    return h('section', { class: `profile-card profile-${s.key}`, 'aria-labelledby': `profile-${s.key}` },
+      h('h2', { class: 'profile-title', id: `profile-${s.key}` }, icon(s.icon, 24), s.title),
+      h('ul', { class: 'profile-list' }, facts.map((f) => h('li', {}, profileFact(f, open)))),
+      // Every topic of the section, with its count: the full list (Load more, editing) is its topic page.
+      h('p', { class: 'profile-topics' }, hidden > 0 ? `${hidden} more in ` : 'In ',
+        s.topics.map((t, i) => [i ? ', ' : '', h('a', { href: `#/brain/${encodeURIComponent(t.topic)}` }, `${topicLabel(t.topic)} (${t.count})`)])));
+  })));
+}
+
+function profileFact(f, open) {
+  const who = f.source.agent_name ?? 'Unknown agent';
+  const isNew = (fresh.get(f.id) ?? 0) > Date.now();
+  const more = f.sources_count > 1 ? ` +${f.sources_count - 1}` : '';
+  const row = h('button', { type: 'button', class: `profile-fact${isNew ? ' is-new' : ''}`, title: f.source.excerpt ? `“${f.source.excerpt}”` : null },
+    h('span', { class: 'profile-bullet', 'aria-hidden': 'true' }),
+    h('span', { class: 'profile-body' },
+      h('span', { class: 'profile-text' }, f.text, isNew ? h('span', { class: 'tag-new' }, 'New') : null,
+        f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
+        f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
+      f.changed_from ? h('span', { class: 'fact-changed' }, `changed from ${f.changed_from.text}`) : null,
+      h('span', { class: 'source-chip' }, mark(f.source.agent_kind ?? (f.source.agent_id === null ? 'user' : null), who, 'xs'),
+        `${who}${more} · ${age(f.created_at)}`)));
+  row.addEventListener('click', () => open(f, row));
+  return row;
+}
+
+/**
+ * "Needs a look: Claude Code says pnpm, Codex says npm. Which is right?" for the first held save that disagrees
+ * with a live fact, with one-tap answers (keep the live one = dismiss, keep the new one = approve). Keep both and
+ * Edit stay in the full review (more()).
+ */
+function paintConflicts(slot, items, reload, more) {
+  const item = items[0];
+  if (!item) { slot.replaceChildren(); return; }
+  const oldF = item.conflict;
+  const newF = item.fact;
+  const short = conflictLabels(oldF.text, newF.text);
+  const same = oldF.source.agent_id === newF.source.agent_id;
+  const decide = async (btn, action, message) => {
+    btn.disabled = true;
+    try {
+      const r = await api.decide(newF.id, action);
+      toast(message, { eventId: r.event_id, onUndone: reload });
+      await reload();
+    } catch (e) { toast(e.message, { error: true }); btn.disabled = false; }
+  };
+  const answer = (f, label, main, action) => {
+    const btn = h('button', {
+      type: 'button', class: `btn ${main ? 'btn-orange' : 'btn-outline'} ${short ? 'conflict-short' : 'conflict-long'}`,
+      'aria-label': `Keep: ${f.text}`, onclick: () => decide(btn, action, `Kept “${f.text}”.`),
+    }, short ? label : [mark(f.source.agent_kind, by(f), 'xs'), h('span', {}, f.text)]);
+    return btn;
+  };
+  const question = short
+    ? (same ? `${by(oldF)} said ${short.a}, now says ${short.b}. Which is right?` : `${by(oldF)} says ${short.a}, ${by(newF)} says ${short.b}. Which is right?`)
+    : (same ? `${by(oldF)} wants to change a fact. Which is right?` : `${by(oldF)} and ${by(newF)} disagree. Which is right?`);
+  slot.replaceChildren(h('section', { class: 'conflict', role: 'region', 'aria-label': 'Needs a look' },
+    h('div', { class: 'conflict-q' }, icon('alert', 26),
+      h('div', {}, h('p', {}, h('strong', {}, 'Needs a look: '), question),
+        short ? h('p', { class: 'conflict-about' }, `“${oldF.text}” or “${newF.text}”`) : null)),
+    h('div', { class: `conflict-answers${short ? '' : ' is-long'}` },
+      answer(oldF, short?.a, true, 'dismiss'), answer(newF, short?.b, false, 'approve')),
+    h('p', { class: 'conflict-more' },
+      items.length > 1 ? `${items.length - 1} more ${items.length === 2 ? 'disagreement' : 'disagreements'} · ` : '',
+      h('button', { type: 'button', class: 'link-btn', onclick: more }, 'Keep both, edit, or see everything that needs a look'))));
 }
 
 // ---------------------------------------------------------------- "In progress" (open handoffs, spec 6.16)
