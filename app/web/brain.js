@@ -238,7 +238,7 @@ function paintList(el, data, topic, open, loadMore) {
       ? h('p', { class: 'group-more' }, h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: (e) => { e.currentTarget.disabled = true; loadMore?.(); } },
         `Load more (${Math.max(0, (data.page.count ?? 0) - facts.length)} left)`))
       : null;
-    el.replaceChildren(rows(facts), more);
+    el.replaceChildren(...[rows(facts), more].filter(Boolean)); // a null would become the text "null"
   }
 }
 
