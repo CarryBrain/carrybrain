@@ -24,7 +24,7 @@ import { PUBLISHED_CLI } from '../snippets.js';
 export interface NodeHostedOptions {
   publicUrl: string;
   env?: Record<string, string | undefined>;
-  /** Tests: a MemoryMailer. Default: Resend with RESEND_API_KEY, else the log mailer (dev). */
+  /** Tests: a MemoryMailer. Default: Emailit with EMAILIT_API_KEY, Resend with RESEND_API_KEY, else the log mailer (dev). */
   mailer?: Mailer;
   fetch?: typeof fetch;
   now?: () => number;
@@ -48,8 +48,8 @@ export function createNodeHosted(tenancy: Tenancy, opts: NodeHostedOptions): Nod
   env.TOKEN_SIGNING_KEY ||= metaSecret(tenancy, 'hosted_token_signing_key');
   // As on Workers: the log mailer only with MAILER=dev. Without a mailer, password sign-up, resend and forgot are off.
   const mailer = opts.mailer ?? mailerFromEnv(env);
-  if (!mailer) console.warn('carrybrain: hosted without RESEND_API_KEY: password sign-up and reset are off (Google/GitHub still work).');
-  else if (!opts.mailer && env.MAILER === 'dev' && !env.RESEND_API_KEY) console.warn('carrybrain: MAILER=dev: emails (with their links) are printed to the log. Never in production.');
+  if (!mailer) console.warn('carrybrain: hosted without EMAILIT_API_KEY or RESEND_API_KEY: password sign-up and reset are off (Google/GitHub still work).');
+  else if (!opts.mailer && env.MAILER === 'dev' && !env.RESEND_API_KEY && !env.EMAILIT_API_KEY) console.warn('carrybrain: MAILER=dev: emails (with their links) are printed to the log. Never in production.');
   const cfg: HostedConfig = { ...hostedConfigFromEnv(env, opts.publicUrl, !!mailer), ...opts.config };
 
   const key = cfg.tokenSigningKey;

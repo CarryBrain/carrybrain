@@ -1,6 +1,6 @@
 // Workers tests: run inside workerd (Miniflare) with the real wrangler.jsonc: the Worker, BrainDO with SQLite
 // storage and Static Assets. Run: npm run test:worker
-// Two projects on the same Worker: self-host (wrangler.jsonc as deployed today) and hosted (CARRYBRAIN_MODE=hosted,
+// Two projects on the same Worker: self-host (CARRYBRAIN_MODE forced to self-host, no D1) and hosted (CARRYBRAIN_MODE=hosted,
 // with a local D1 for the user directory).
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
@@ -14,7 +14,7 @@ export default defineConfig({
   test: {
     projects: [
       {
-        plugins: [cloudflareTest({ wrangler: { configPath: './wrangler.jsonc' }, miniflare: { bindings: SECRETS } })],
+        plugins: [cloudflareTest({ wrangler: { configPath: './wrangler.jsonc' }, miniflare: { bindings: { ...SECRETS, CARRYBRAIN_MODE: 'self-host' } } })],
         test: { name: 'self-host', include: ['test/*.test.ts'] },
       },
       {

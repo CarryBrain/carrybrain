@@ -573,7 +573,7 @@ Replace `brain.example.com` with your Worker's domain (the one in `routes` and `
 ```sh
 npx wrangler d1 create carrybrain-accounts           # then uncomment d1_databases in worker/wrangler.jsonc with the printed id
 npx wrangler secret put TOKEN_SIGNING_KEY --config worker/wrangler.jsonc     # openssl rand -hex 32
-npx wrangler secret put RESEND_API_KEY --config worker/wrangler.jsonc        # verify your sending domain in Resend first
+npx wrangler secret put EMAILIT_API_KEY --config worker/wrangler.jsonc       # verify your sending domain in Emailit first (or RESEND_API_KEY for Resend)
 npx wrangler secret put GOOGLE_CLIENT_ID --config worker/wrangler.jsonc
 npx wrangler secret put GOOGLE_CLIENT_SECRET --config worker/wrangler.jsonc  # redirect URI: https://brain.example.com/auth/google/callback
 npx wrangler secret put GITHUB_CLIENT_ID --config worker/wrangler.jsonc
@@ -585,7 +585,7 @@ npx wrangler secret put GITHUB_CLIENT_SECRET --config worker/wrangler.jsonc  # c
 # Then: npm run deploy:worker
 ```
 
-`ADMIN_PASSWORD` isn't used in hosted mode. Never set `MAILER=dev` in production: it prints the links to the log. To run hosted locally: `npm run dev:worker` with `CARRYBRAIN_MODE` "hosted" and `MAILER` "dev" in `wrangler.dev.jsonc`, and `TOKEN_SIGNING_KEY` in `worker/.dev.vars`. On Node: `CARRYBRAIN_MODE=hosted` plus the same names as environment variables. As on Workers, without `RESEND_API_KEY` password sign-up, resend and forgot are off (no email is made or sent), and only `MAILER=dev` prints emails to the log. Node makes and keeps `SESSION_SECRET` and `TOKEN_SIGNING_KEY` itself if they are unset.
+`ADMIN_PASSWORD` isn't used in hosted mode. Never set `MAILER=dev` in production: it prints the links to the log. To run hosted locally: `npm run dev:worker` with `CARRYBRAIN_MODE` "hosted" and `MAILER` "dev" in `wrangler.dev.jsonc`, and `TOKEN_SIGNING_KEY` in `worker/.dev.vars`. On Node: `CARRYBRAIN_MODE=hosted` plus the same names as environment variables. As on Workers, without `EMAILIT_API_KEY` or `RESEND_API_KEY` password sign-up, resend and forgot are off (no email is made or sent), and only `MAILER=dev` prints emails to the log. Node makes and keeps `SESSION_SECRET` and `TOKEN_SIGNING_KEY` itself if they are unset.
 
 ## Run on Cloudflare Workers
 

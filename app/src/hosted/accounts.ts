@@ -89,7 +89,7 @@ export interface HostedConfig {
   founderEmail?: string;
   /** A provider is on only when both its client id and secret are set. */
   oauth: Partial<Record<OAuthProvider, OAuthClient>>;
-  /** Password sign-up needs a way to send the verify email (RESEND_API_KEY, or the dev mailer). */
+  /** Password sign-up needs a way to send the verify email (EMAILIT_API_KEY or RESEND_API_KEY, or the dev mailer). */
   passwordSignup: boolean;
   /** Global hourly caps on password sign-ups and on verify emails (SIGNUPS_PER_HOUR). */
   signupsPerHour: number;

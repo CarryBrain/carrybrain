@@ -83,7 +83,9 @@ export interface Env {
   ACCOUNTS: DurableObjectNamespace<AccountsDO>;
   /** secret: HMAC key for agent tokens, at least 32 characters. */
   TOKEN_SIGNING_KEY?: string;
-  /** secret: Resend API key for verify and reset emails. Unset: password sign-up is off. */
+  /** secret: Emailit API key for verify and reset emails (used first). */
+  EMAILIT_API_KEY?: string;
+  /** secret: Resend API key, the alternative to Emailit. Neither set: password sign-up is off. */
   RESEND_API_KEY?: string;
   /** var: the sender, default "CarryBrain <hello@carrybrain.com>". */
   MAIL_FROM?: string;

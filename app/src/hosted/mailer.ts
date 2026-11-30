@@ -1,4 +1,5 @@
 // Email for hosted accounts, behind one interface:
+//   EmailitMailer: POST https://api.emailit.com/v2/emails with the EMAILIT_API_KEY secret (the hosted beta uses this).
 //   ResendMailer: POST https://api.resend.com/emails with the RESEND_API_KEY secret. From: the MAIL_FROM var.
 //   MemoryMailer: keeps messages in an array (tests).
 //   LogMailer:    prints them (local dev, MAILER=dev). Never in production: the links are in the log.
@@ -10,6 +11,20 @@ export interface Mailer {
 }
 
 export const DEFAULT_MAIL_FROM = 'CarryBrain <hello@carrybrain.com>';
+
+export class EmailitMailer implements Mailer {
+  constructor(private readonly apiKey: string, private readonly from = DEFAULT_MAIL_FROM, private readonly fetchImpl: typeof fetch = fetch) {}
+
+  async send(msg: MailMessage): Promise<void> {
+    const res = await this.fetchImpl('https://api.emailit.com/v2/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: this.from, to: msg.to, subject: msg.subject, text: msg.text, tracking: false }),
+    });
+    if (!res.ok) throw new Error(`Emailit answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    await res.body?.cancel();
+  }
+}
 
 export class ResendMailer implements Mailer {
   constructor(private readonly apiKey: string, private readonly from = DEFAULT_MAIL_FROM, private readonly fetchImpl: typeof fetch = fetch) {}
@@ -37,17 +52,18 @@ export class LogMailer implements Mailer {
 }
 
 /**
- * The mailer the env asks for, or null: Resend with RESEND_API_KEY, the log only with MAILER=dev said explicitly.
+ * The mailer the env asks for, or null: Emailit with EMAILIT_API_KEY, else Resend with RESEND_API_KEY, the log only with MAILER=dev said explicitly.
  * null means no email can be sent, so password sign-up, resend and forgot are off (Google/GitHub still work).
  */
 export function mailerFromEnv(env: Record<string, string | undefined>): Mailer | null {
+  if (env.EMAILIT_API_KEY) return new EmailitMailer(env.EMAILIT_API_KEY, env.MAIL_FROM || DEFAULT_MAIL_FROM);
   if (env.RESEND_API_KEY) return new ResendMailer(env.RESEND_API_KEY, env.MAIL_FROM || DEFAULT_MAIL_FROM);
   if (env.MAILER === 'dev') return new LogMailer();
   return null;
 }
 
 /** Stands in when mailerFromEnv gave null. Never reached (the account routes send nothing then); refuses if it is. */
-export const NO_MAILER: Mailer = { async send() { throw new Error('No mailer: set RESEND_API_KEY (or MAILER=dev locally).'); } };
+export const NO_MAILER: Mailer = { async send() { throw new Error('No mailer: set EMAILIT_API_KEY or RESEND_API_KEY (or MAILER=dev locally).'); } };
 
 // ---------------------------------------------------------------- the texts (brand voice: plain, short)
 

@@ -7,7 +7,7 @@
 //     (HASHES_PER_SECOND): past it, 429 before any D1 read.
 //   - The brain provisioner: BrainDO.provision() on the first verified sign-in, and on account delete BrainDO.destroy(),
 //     RestoreLogDO.destroy() and every R2 object under brains/<brainId>/.
-//   - The mailer: Resend (RESEND_API_KEY, from MAIL_FROM), or the log (MAILER=dev, local only). Without either,
+//   - The mailer: Emailit (EMAILIT_API_KEY) or Resend (RESEND_API_KEY), from MAIL_FROM, or the log (MAILER=dev, local only). Without either,
 //     password sign-up is off and Google/GitHub still work.
 
 import { DurableObject } from 'cloudflare:workers';

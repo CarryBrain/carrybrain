@@ -41,10 +41,10 @@
   // expire-30d (npx wrangler r2 bucket lifecycle add carrybrain-backups expire-30d brains/ --expire-days 30), which deletes
   // each file 30 days after it was written. R2 encrypts every object at rest (AES-256) by default.
   "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "carrybrain-backups" }],
-  // Hosted mode only: the user directory (worker/accounts.ts, src/hosted/). Off while CARRYBRAIN_MODE is self-host.
-  // To switch on (README "Hosted accounts"): npx wrangler d1 create carrybrain-accounts, then uncomment this with the
-  // database_id it prints. The schema is applied by the Worker itself on first use (src/migrations.ts "accounts").
-  // "d1_databases": [{ "binding": "ACCOUNTS_DB", "database_name": "carrybrain-accounts", "database_id": "<id from wrangler d1 create>" }],
+  // Hosted mode only: the user directory (worker/accounts.ts, src/hosted/). Self-hosters: remove this and set
+  // CARRYBRAIN_MODE to "self-host" below, or make your own with npx wrangler d1 create carrybrain-accounts and use its id.
+  // The schema is applied by the Worker itself on first use (src/migrations.ts "accounts").
+  "d1_databases": [{ "binding": "ACCOUNTS_DB", "database_name": "carrybrain-accounts", "database_id": "7622220b-a708-4e7a-b2f7-577cd4d77181" }],
 
   // Each brain backs itself up from its own daily alarm (BrainDO.alarm, 03:00-06:00 UTC, fixed per user). This weekly
   // cron (Sundays 03:17 UTC) only checks that every brain has that alarm: one cheap RPC per brain.
@@ -52,10 +52,14 @@
 
   "vars": {
     "PUBLIC_URL": "https://app.carrybrain.com",
-    "CARRYBRAIN_MODE": "self-host",
+    // app.carrybrain.com is the hosted free beta. Self-hosters: "self-host" (one brain, ADMIN_PASSWORD sign-in).
+    "CARRYBRAIN_MODE": "hosted",
+    "MAIL_FROM": "CarryBrain <hello@carrybrain.com>",
     "CARRYBRAIN_JUDGE": "rules"
   },
   // Secrets (never in this file): wrangler secret put ADMIN_PASSWORD / SESSION_SECRET / TYPESAFE_API_KEY (optional).
+  // Hosted adds: TOKEN_SIGNING_KEY, EMAILIT_API_KEY, FOUNDER_EMAIL (a secret so it stays out of the public repo), and
+  // optionally GOOGLE_CLIENT_ID/SECRET, GITHUB_CLIENT_ID/SECRET, TURNSTILE_SITE_KEY/SECRET.
   // RESTORE_ADMIN_TOKEN exists only during an operator restore from R2: npm run restore:r2 sets it and deletes it after.
 
   // Logs are off: some agents (Grok Bot, OpenBot) can only send their key in the URL (?token=), and request
