@@ -1,0 +1,72 @@
+// CarryBrain on Cloudflare Workers + Durable Objects. Deploy steps: app/README.md, "Run on Cloudflare Workers".
+// Run locally: npm run dev:worker (uses wrangler.dev.jsonc: no routes, PUBLIC_URL http://127.0.0.1:8787).
+// Keep wrangler.dev.jsonc in step with this file.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "carrybrain",
+  "main": "index.ts",
+  "compatibility_date": "2026-11-01",
+  // node:crypto (createHash, createHmac, randomBytes, timingSafeEqual) and Buffer, used by the shared core.
+  "compatibility_flags": ["nodejs_compat"],
+
+  // The web UI (app/web/), served by Workers Static Assets. Only the app's routes and the page itself run the Worker
+  // (run_worker_first): the Worker redirects plain http to https and sets the security headers (index.ts; the page's
+  // CSP can change, e.g. for Turnstile). Every other static file is served without a Worker request, with the same
+  // security headers from web/_headers. A path that isn't a file is a 404 ("none"): the UI uses hash routes.
+  "assets": {
+    "directory": "../web",
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "run_worker_first": ["/mcp", "/api/*", "/agent/*", "/auth/*", "/healthz", "/", "/index.html"]
+  },
+
+  // One Durable Object per user (SQLite storage), named by the user id. RestoreLogDO, also one per user, keeps the
+  // restore log, undo bookmarks and daily counts outside the brain, which a point-in-time restore rewinds (restore.ts).
+  "durable_objects": {
+    "bindings": [
+      { "name": "BRAIN", "class_name": "BrainDO" },
+      { "name": "RESTORE_LOG", "class_name": "RestoreLogDO" },
+      // Hosted mode only (CARRYBRAIN_MODE=hosted): runs the account routes; its state is all in D1 (worker/accounts.ts).
+      { "name": "ACCOUNTS", "class_name": "AccountsDO" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["BrainDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["RestoreLogDO"] },
+    { "tag": "v3", "new_sqlite_classes": ["AccountsDO"] }
+  ],
+
+  // Nightly brain snapshots (worker/backups.ts, docs/backups.md part b): brains/<user>/<YYYY-MM-DD>.json.gz.
+  // Created once with: npx wrangler r2 bucket create carrybrain-backups, plus the lifecycle rule
+  // expire-30d (npx wrangler r2 bucket lifecycle add carrybrain-backups expire-30d brains/ --expire-days 30), which deletes
+  // each file 30 days after it was written. R2 encrypts every object at rest (AES-256) by default.
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "carrybrain-backups" }],
+  // Hosted mode only: the user directory (worker/accounts.ts, src/hosted/). Off while CARRYBRAIN_MODE is self-host.
+  // To switch on (README "Hosted accounts"): npx wrangler d1 create carrybrain-accounts, then uncomment this with the
+  // database_id it prints. The schema is applied by the Worker itself on first use (src/migrations.ts "accounts").
+  // "d1_databases": [{ "binding": "ACCOUNTS_DB", "database_name": "carrybrain-accounts", "database_id": "<id from wrangler d1 create>" }],
+
+  // Each brain backs itself up from its own daily alarm (BrainDO.alarm, 03:00-06:00 UTC, fixed per user). This weekly
+  // cron (Sundays 03:17 UTC) only checks that every brain has that alarm: one cheap RPC per brain.
+  "triggers": { "crons": ["17 3 * * 0"] },
+
+  "vars": {
+    "PUBLIC_URL": "https://app.carrybrain.com",
+    "CARRYBRAIN_MODE": "self-host",
+    "CARRYBRAIN_JUDGE": "rules"
+  },
+  // Secrets (never in this file): wrangler secret put ADMIN_PASSWORD / SESSION_SECRET / TYPESAFE_API_KEY (optional).
+  // RESTORE_ADMIN_TOKEN exists only during an operator restore from R2: npm run restore:r2 sets it and deletes it after.
+
+  // Logs are off: some agents (Grok Bot, OpenBot) can only send their key in the URL (?token=), and request
+  // logs would store it. Turn on only after URL tokens are stripped from logs or replaced by headers.
+  "observability": { "enabled": false },
+
+  // app.carrybrain.com is bound to this Worker (approved by the founder, 29 Nov 2026). Cloudflare creates the DNS
+  // record and certificate. The workers.dev address is off so there is only one public address.
+  "routes": [
+    { "pattern": "app.carrybrain.com", "custom_domain": true }
+  ],
+  "workers_dev": false,
+  "preview_urls": false
+}

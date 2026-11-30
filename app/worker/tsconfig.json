@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types", "node"]
+  },
+  "include": ["*.ts", "test/**/*.ts", "../src/**/*.ts"],
+  "exclude": ["../src/cli.ts", "../src/server.ts", "../src/tenancy.ts", "../src/db.ts", "../src/sync.ts", "../src/backup.ts", "../src/hosted/node.ts"]
+}

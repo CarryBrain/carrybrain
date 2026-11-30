@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+*.sqlite
+*.sqlite-*
+
+# Cloudflare Workers: local state, dev secrets, test cache
+.wrangler/
+.dev.vars*
+worker/node_modules/

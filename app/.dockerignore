@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+*.sqlite
+*.sqlite-*
+eval
+test
+scripts
+.env
+.env.*
+worker

@@ -1,0 +1,45 @@
+{
+  "name": "@carrybrain/cli",
+  "version": "0.1.0",
+  "description": "Keep AGENTS.md and CLAUDE.md in sync with your CarryBrain (hosted or self-hosted).",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "homepage": "https://carrybrain.com",
+  "keywords": [
+    "carrybrain",
+    "agents",
+    "mcp",
+    "agents.md",
+    "claude.md",
+    "memory"
+  ],
+  "bin": {
+    "carrybrain": "dist/carrybrain.js"
+  },
+  "files": [
+    "dist/carrybrain.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/carrybrain/carrybrain.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/carrybrain/carrybrain/issues"
+  }
+}

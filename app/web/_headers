@@ -1,0 +1,9 @@
+# Security headers for the static files when Workers Static Assets serves them without the Worker
+# (wrangler.jsonc run_worker_first lists only the app routes and the page). Keep in step with securityHeaders() in
+# src/app.ts; worker/test/worker.test.ts checks they match. The page itself (/) gets them from the Worker.
+/*
+  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains

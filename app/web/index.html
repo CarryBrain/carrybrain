@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0E0E0E">
+  <title>CarryBrain</title>
+  <link rel="icon" href="/carrybrain-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar" id="topbar" hidden>
+    <a class="logo" href="#/brain" aria-label="CarryBrain, home">
+      <img class="logo-tile" src="/carrybrain-mark.svg" width="34" height="37" alt="">
+      <span class="logo-word">CarryBrain</span>
+    </a>
+    <nav class="tabs" aria-label="Main">
+      <a class="tab" href="#/brain" data-tab="brain">Brain<span class="tab-dot" hidden aria-hidden="true"></span></a>
+      <a class="tab" href="#/connect" data-tab="connect">Connect</a>
+      <a class="tab" href="#/more" data-tab="more">More</a>
+    </nav>
+  </header>
+  <section class="restore-banner" id="restore-banner" aria-label="Restore" hidden></section>
+  <div class="restore-wait" id="restore-wait" role="status" aria-live="polite"></div>
+  <main id="main" tabindex="-1">
+    <p class="boot" role="status">Opening your brain…</p>
+  </main>
+  <div class="toast-wrap" aria-live="polite" id="toasts"></div>
+</body>
+</html>

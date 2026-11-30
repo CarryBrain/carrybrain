@@ -1,0 +1,47 @@
+{
+  "name": "carrybrain",
+  "version": "0.1.0",
+  "description": "One brain. Every agent you connect shares it.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "bin": {
+    "carrybrain": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js serve",
+    "test": "vitest run",
+    "smoke": "npm run build && node scripts/smoke.mjs",
+    "test:worker": "vitest run --root worker",
+    "typecheck:worker": "tsc -p worker/tsconfig.json",
+    "dev:worker": "wrangler dev --config worker/wrangler.dev.jsonc --ip 127.0.0.1 --port 8787",
+    "deploy:worker": "wrangler deploy --config worker/wrangler.jsonc",
+    "restore:r2": "node scripts/restore-r2.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "better-sqlite3": "^13.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.8.2",
+    "@cloudflare/workers-types": "5.20261113.1",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "4.162.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/carrybrain/carrybrain.git",
+    "directory": "app"
+  },
+  "homepage": "https://carrybrain.com",
+  "bugs": {
+    "url": "https://github.com/carrybrain/carrybrain/issues"
+  }
+}
