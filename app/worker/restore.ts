@@ -236,7 +236,9 @@ export class PitrRestore implements RestoreService {
   private async available(): Promise<void> {
     try { await this.d.pitr().getBookmarkForTime(this.d.now().getTime() - 60_000); } catch (err) {
       if (isNoPitr(err)) throw new HttpError(501, LOCAL_DEV_MESSAGE);
-      throw err;
+      // Any other refusal means PITR runs but has nothing for that time: a brand-new brain answers "This database
+      // has no history." and then, for a while, "Requested time is before this database existed." It has no days
+      // yet; the list below leaves out each day it can't answer for, so it shows just "now".
     }
   }
 

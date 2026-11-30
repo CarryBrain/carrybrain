@@ -66,6 +66,23 @@ describe('restore on Workers', () => {
     expect((await api(c, 'POST', '/restore/undo', {})).status).toBe(501);
   });
 
+  it('a brand-new brain (PITR has no history yet) lists just "now", not a 500', async () => {
+    // Seen live on a new account: getBookmarkForTime throws "This database has no history." and, minutes later,
+    // "Requested time is before this database existed." The restore banner asks on every page load.
+    const c = await session();
+    const pitr = new MockPitr();
+    let message = 'This database has no history.';
+    pitr.getBookmarkForTime = async () => { throw new Error(message); };
+    await install(pitr, () => new Date());
+    for (const m of ['This database has no history.', 'Requested time is before this database existed.']) {
+      message = m;
+      const list = await api(c, 'GET', '/restore-points');
+      expect(list.status).toBe(200);
+      expect(list.body.points.map((p: any) => p.id)).toEqual(['now']);
+    }
+    expect((await api(c, 'POST', '/restore', { point: 'day:2020-01-01' })).status).toBe(404);
+  });
+
   it('owner session and the X-CarryBrain header, as on other routes', async () => {
     expect((await api('', 'GET', '/restore-points')).status).toBe(401);
     expect((await api('', 'POST', '/restore', { point: 'day:2026-11-20' })).status).toBe(401);

@@ -237,3 +237,17 @@ describe('hosted auth screens: phone layout and the server\'s password rule (dee
     expect(account).not.toMatch(/< 10\b|least 10 characters/);
   });
 });
+
+describe('fact source labels', () => {
+  it('an agent\'s save is never labelled "its own conclusion": source_kind agent also covers what the user said', async () => {
+    // Agents can't claim source_kind "user" (it protects a fact), so a quote of the user, saved by an agent, is kind
+    // "agent" too. The label must not tell the owner the agent made it up.
+    // @ts-expect-error plain JS module from the web UI
+    const { sourceKindLabel } = await import('../web/ui.js');
+    expect(sourceKindLabel('agent')).not.toMatch(/conclusion/i);
+    expect(sourceKindLabel('agent')).toBe('from its session');
+    expect(sourceKindLabel('user')).toBe('from what you said');
+    expect(sourceKindLabel('web')).toBe('from a web page');
+    expect(sourceKindLabel('tool_output')).toBe('from a tool result');
+  });
+});

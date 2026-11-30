@@ -98,7 +98,8 @@ export const topicLabel = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-const SOURCE_KIND = { user: 'from what you said', agent: 'its own conclusion', web: 'from a web page', tool_output: 'from a tool result' };
+// 'agent' covers both what the user said and what the agent concluded (agents can't claim 'user'), so it names neither.
+const SOURCE_KIND = { user: 'from what you said', agent: 'from its session', web: 'from a web page', tool_output: 'from a tool result' };
 export const sourceKindLabel = (k) => SOURCE_KIND[k] ?? k;
 
 // ---------------------------------------------------------------- times

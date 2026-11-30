@@ -15,6 +15,7 @@
     "start": "node dist/cli.js serve",
     "test": "vitest run",
     "smoke": "npm run build && node scripts/smoke.mjs",
+    "smoke:prod": "node scripts/smoke-prod.mjs",
     "test:worker": "vitest run --root worker",
     "typecheck:worker": "tsc -p worker/tsconfig.json",
     "dev:worker": "wrangler dev --config worker/wrangler.dev.jsonc --ip 127.0.0.1 --port 8787",

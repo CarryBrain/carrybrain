@@ -587,6 +587,22 @@ npx wrangler secret put GITHUB_CLIENT_SECRET --config worker/wrangler.jsonc  # c
 
 `ADMIN_PASSWORD` isn't used in hosted mode. Never set `MAILER=dev` in production: it prints the links to the log. To run hosted locally: `npm run dev:worker` with `CARRYBRAIN_MODE` "hosted" and `MAILER` "dev" in `wrangler.dev.jsonc`, and `TOKEN_SIGNING_KEY` in `worker/.dev.vars`. On Node: `CARRYBRAIN_MODE=hosted` plus the same names as environment variables. As on Workers, without `EMAILIT_API_KEY` or `RESEND_API_KEY` password sign-up, resend and forgot are off (no email is made or sent), and only `MAILER=dev` prints emails to the log. Node makes and keeps `SESSION_SECRET` and `TOKEN_SIGNING_KEY` itself if they are unset.
 
+### Production smoke test (`npm run smoke:prod`)
+
+The tests run on Node and Miniflare, not the real edge (a sign-up email bug passed all of them). After a deploy, run the whole user path against the live Worker:
+
+```sh
+SMOKE_EMAIL=<your address> npm run smoke:prod      # or SMOKE_EMAIL_FILE=<file holding it>; SMOKE_URL defaults to https://app.carrybrain.com
+```
+
+It signs up as `<you>+e2e@<domain>` (`SMOKE_TAG` changes the tag), verifies, resets the password, runs `carrybrain login` (approved through `/api/device/approve`), `install claude-code codex cursor`, `status` and the session-start hook as installed, saves with one agent's key over MCP and reads with another's, checks a web-page instruction is held and dismisses it, runs `scan` in a pseudo-terminal and saves the draft, exports, and deletes the account through `/api/account/delete`, then checks D1 has no rows left for it (one `account_deleted` audit row stays) and R2 no snapshot. It watches `wrangler tail` throughout: an exception, a `console.error` or a non-ok outcome fails the run. Exit code 1 on any failure; the test account is always deleted.
+
+- **No inbox:** as the operator it sets the newest unused `email_tokens` row's `token_hash` to the sha256 of a token it made, through `wrangler d1 execute --remote`, then calls the real verify or reset route. Wrangler must be signed in to the Worker's account. No route is added to the app.
+- **Isolation:** the CLI (`../packages/cli/dist/carrybrain.js`, or `SMOKE_CLI`; run `npm run build` there first) runs with a temporary `HOME` and `XDG_CONFIG_HOME` and a clean environment, so your own agent configs are never touched.
+- **Output:** never the address, a password, a token or a key.
+- **Limits:** a run takes one sign-up and one forgot from your IP's hourly caps (10 each) and three of its 10 sign-in tries per 15 minutes (successes count), so a few runs an hour at most. `SMOKE_CLEANUP_ONLY=1` only removes a test account an interrupted run left (through a reset link row the operator adds, no email).
+- **A browser check:** with `SMOKE_PAUSE_FILE=<path>` it writes the scan preview URL and the test session there (mode 600) and waits until you delete the file.
+
 ## Run on Cloudflare Workers
 
 The hosted app runs on Cloudflare Workers with one Durable Object (SQLite storage) per user, from the same core code as the Node server. The Node/Docker version stays the way to self-host.
