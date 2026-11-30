@@ -11,10 +11,16 @@ export interface Mailer {
   send(msg: MailMessage): Promise<void>;
 }
 
+/**
+ * The global fetch, called on its own. Workers throws "Illegal invocation" when fetch is called as a method of another
+ * object (this.fetchImpl(...) with fetchImpl = fetch); Node doesn't, so only production showed it.
+ */
+const callFetch: typeof fetch = (...a) => fetch(...a);
+
 export const DEFAULT_MAIL_FROM = 'CarryBrain <hello@carrybrain.com>';
 
 export class EmailitMailer implements Mailer {
-  constructor(private readonly apiKey: string, private readonly from = DEFAULT_MAIL_FROM, private readonly fetchImpl: typeof fetch = fetch) {}
+  constructor(private readonly apiKey: string, private readonly from = DEFAULT_MAIL_FROM, private readonly fetchImpl: typeof fetch = callFetch) {}
 
   async send(msg: MailMessage): Promise<void> {
     const res = await this.fetchImpl('https://api.emailit.com/v2/emails', {
@@ -28,7 +34,7 @@ export class EmailitMailer implements Mailer {
 }
 
 export class ResendMailer implements Mailer {
-  constructor(private readonly apiKey: string, private readonly from = DEFAULT_MAIL_FROM, private readonly fetchImpl: typeof fetch = fetch) {}
+  constructor(private readonly apiKey: string, private readonly from = DEFAULT_MAIL_FROM, private readonly fetchImpl: typeof fetch = callFetch) {}
 
   async send(msg: MailMessage): Promise<void> {
     const res = await this.fetchImpl('https://api.resend.com/emails', {

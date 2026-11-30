@@ -62,4 +62,15 @@ describe('mailer', () => {
     expect(h).toContain('&lt;b&gt;x&lt;/b&gt;');
     expect(h).toContain('&quot;&gt;&lt;script&gt;');
   });
+
+  it('the default fetch is called on its own, not as a method (Workers throws "Illegal invocation" otherwise)', async () => {
+    const real = globalThis.fetch;
+    let self: unknown = 'unset';
+    globalThis.fetch = (function (this: unknown) { self = this; return Promise.resolve(new Response('{}', { status: 200 })); }) as unknown as typeof fetch;
+    try {
+      await new EmailitMailer('k').send({ to: 'a@example.com', subject: 's', text: 't' });
+      await new ResendMailer('k').send({ to: 'a@example.com', subject: 's', text: 't' });
+    } finally { globalThis.fetch = real; }
+    expect(self === undefined || self === globalThis).toBe(true);
+  });
 });
