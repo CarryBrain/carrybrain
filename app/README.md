@@ -57,9 +57,10 @@ BASE=http://127.0.0.1:7499 ADMIN_PASSWORD=test DATA_DIR=/tmp/cb-demo node script
 
 ## Connect an agent
 
-The usual way, on the computer where your agents run (spec 6.19, 6.21):
+The usual way, on the computer where your agents run (spec 6.19, 6.21). The client is [`@carrybrain/cli`](../packages/cli/README.md) on npm (Node 22 or newer):
 
 ```bash
+npm install -g @carrybrain/cli
 carrybrain login        # prints a one-time code and opens <PUBLIC_URL>/#/device; approve the computer there
 carrybrain install      # finds your agents and connects each one, with its own key
 ```
@@ -271,7 +272,7 @@ Signed in to http://localhost:7411 as "CLI on my-laptop" (read and write). Key s
 
 ## Always reads the brain: `carrybrain install` (spec 6.21)
 
-An agent with the MCP server reads the brain only when it decides to call `get_brief`. `carrybrain install` adds a session-start hook, so every session starts with the brief. It runs on the computer where the agents are, with the client CLI ([`packages/cli`](../packages/cli/README.md); not on npm yet, so build it there and `npm link` it), signed in once with `carrybrain login`. With no login, install in a terminal offers the link sign-in first.
+An agent with the MCP server reads the brain only when it decides to call `get_brief`. `carrybrain install` adds a session-start hook, so every session starts with the brief. It runs on the computer where the agents are, with the client CLI (`npm install -g @carrybrain/cli`, see [`packages/cli`](../packages/cli/README.md)), signed in once with `carrybrain login`. With no login, install in a terminal offers the link sign-in first.
 
 **One key per agent.** After a link sign-in, install gives each agent its own key, made with the login key (`POST /agent/agents`, "Codex on <hostname>"). Each agent then has its own row, pill and revoke on the Connect page. The keys are saved next to the login (`servers[url].agents[agent]` in `~/.config/carrybrain/config.json`, mode 600). A second install makes none: it asks the login key which of its keys are still live, and makes a new one only for a revoked one. Uninstall revokes the agent's key. A `--token` login (a Connect-page key) can't make keys, so every agent shares it, as before, and install says so. Offline, install uses the login key and says to run it again later.
 
@@ -296,6 +297,8 @@ carrybrain status
 
 Rules: merge only, our entries found by a marker; one `<file>.carrybrain.bak` before the first change; invalid JSON, symlinks and odd files are refused with the steps printed; a second run changes nothing; uninstall puts a file back byte for byte when nothing else changed; no token in a project file; new files are mode 600 and readable ones get a warning.
 
+**Where the hook points.** The hook command is the absolute path of the `carrybrain` on PATH when that is this CLI (after `npm install -g`, the bin link such as `/opt/homebrew/bin/carrybrain`, which `npm update -g` keeps in place), else node plus the script's absolute path. Install refuses to run from npx, pnpm or yarn `dlx` and bunx (`ephemeralScript()` in `src/install.ts`): their cache can be deleted, and every hook pointing there would stop working. It says: "Install it first: npm install -g @carrybrain/cli, then run carrybrain install". Login, sync, scan, status and uninstall work from npx.
+
 The hook runs `carrybrain brief --hook <agent>`: it reads the agent's stdin (`cwd` gives the project), calls `GET /agent/brief?format=text&project=P&via=hook&client=<agent>` with a 3 s timeout, prints it the way that agent expects, and always exits 0, printing nothing on any failure. The text is the same as MCP `get_brief` (handoff pickup, the one-time first-connection request), capped at 9,000 characters. `via=hook` is recorded per agent and client (`agent_hooks`), which is what the Connect page's "Reads every session" pill shows. Every brief now ends with one line: save lasting facts and decisions as you work, and leave a handoff when you stop mid-task.
 
 ## Scan: `carrybrain scan` (spec 6.22)
@@ -316,16 +319,18 @@ Yes sends a draft: `POST /agent/import-drafts` (agent token, write scope; 2 MB, 
 
 ```bash
 # Once per machine: approve the computer in the browser. The key goes in ~/.config/carrybrain/config.json (chmod 600), never in the repo.
-node /path/to/app/dist/cli.js login --url http://localhost:7411      # or: --token <agent token>
+carrybrain login --url http://localhost:7411      # or: --token <agent token>
 
 # In a repo:
-node /path/to/app/dist/cli.js sync            # write or update the block
-node /path/to/app/dist/cli.js sync --watch    # keep it current (polls every 120s, backing off to 10 min while nothing changes; --interval S)
-node /path/to/app/dist/cli.js sync --pull     # save lines you typed inside the block, then sync
-node /path/to/app/dist/cli.js sync --check    # exit 1 if the block is stale (CI); writes nothing
+carrybrain sync            # write or update the block
+carrybrain sync --watch    # keep it current (polls every 120s, backing off to 10 min while nothing changes; --interval S)
+carrybrain sync --pull     # save lines you typed inside the block, then sync
+carrybrain sync --check    # exit 1 if the block is stale (CI); writes nothing
 ```
 
-> The npm name `carrybrain` belongs to an unrelated package, so don't run `npx carrybrain`. Until the client is published under its own name, run `dist/cli.js` from your server install, or build the standalone client in [`packages/cli`](../packages/cli/README.md) (`npm ci && npm run build`, then `node dist/carrybrain.js`).
+`carrybrain` here is the published client (`npm install -g @carrybrain/cli`). Without installing it, use `npx @carrybrain/cli sync`; that is also what the Connect page's file-sync step shows, for hosted and self-hosted brains alike (`PUBLISHED_CLI` in `src/snippets.ts`). On the server itself, `node /path/to/app/dist/cli.js` has the same commands.
+
+> The npm name `carrybrain` belongs to an unrelated package, so never run `npx carrybrain`: it's `npx @carrybrain/cli`.
 
 **The block.** Everything goes between two markers. Text outside them is never touched, byte for byte. A missing file is created with a one-line header and the block. A file without markers gets the block appended.
 
@@ -615,7 +620,7 @@ The hosted app runs on Cloudflare Workers with one Durable Object (SQLite storag
 - **MCP responses:** both runtimes now answer MCP requests with plain JSON (`enableJsonResponse`) instead of a one-shot SSE stream. The Streamable HTTP spec lets a server do either, and clients must accept both.
 - **https:** the Worker sees the client's scheme (the request URL, or `CF-Visitor`), so plain http always gets a 301 (`GET`/`HEAD`) or a 403, and https responses carry HSTS.
 - **Sessions:** the sign-out epoch is kept in the Durable Object's storage.
-- **File sync:** the hosted app has no CLI command of its own to show, so the manual flow's file-sync step says "File sync needs the CarryBrain CLI (coming soon)". The Connect page's "Get the CLI" steps (build `packages/cli`, `carrybrain login`, `carrybrain install`) work against it.
+- **File sync:** the manual flow's file-sync step shows `npx @carrybrain/cli login` and `sync` (`PUBLISHED_CLI`), the same as on Node. The Connect page's "Get the CLI" steps (`npm install -g @carrybrain/cli`, `carrybrain login`, `carrybrain install`) work against it.
 - **Device sign-in:** self-host keeps the codes in the "me" object (migration `002_device_codes.sql` in the `durable_object` set); hosted keeps them in D1 (`004_device_codes.sql` in the `accounts` set) and the front answers `/agent/device/*`.
 - **Write rate limit:** the 60 writes per minute limit is kept in the object's memory, as on Node. It resets when the object is evicted.
 

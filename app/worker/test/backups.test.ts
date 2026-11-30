@@ -43,7 +43,7 @@ async function runCron(scheduledTime = SCHEDULED, opts: { force?: boolean } = {}
 /** The weekly cron: it only makes sure every brain has its backup alarm. */
 async function runWeeklyKick() {
   const ctx = createExecutionContext();
-  await worker.scheduled(createScheduledController({ scheduledTime: SCHEDULED, cron: '17 3 * * 0' }), env, ctx);
+  await worker.scheduled(createScheduledController({ scheduledTime: SCHEDULED, cron: '17 3 * * SUN' }), env, ctx);
   await waitOnExecutionContext(ctx);
 }
 

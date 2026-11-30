@@ -12,7 +12,7 @@ import {
   END, START, applyBlock, baseUrl, fetchBrief, findBlock, renderBlock, resolveSettings, runSync, syncFiles, userLines,
   writeLogin, type BriefPayload, type Settings,
 } from '../src/sync.js';
-import { buildSnippets } from '../src/snippets.js';
+import { buildSnippets, PUBLISHED_CLI } from '../src/snippets.js';
 
 const T1 = new Date('2026-11-29T10:00:00Z');
 const T2 = new Date('2026-11-29T11:30:00Z');
@@ -135,21 +135,20 @@ describe('settings', () => {
 });
 
 describe('snippets', () => {
-  it('Claude Code, Codex and Cursor carry the optional file sync step', async () => {
-    const all = buildSnippets('http://localhost:7411/mcp', 'cb_me_tok', 'node "/opt/carrybrain/dist/cli.js"');
+  it('Claude Code, Codex and Cursor carry the optional file sync step, with the published CLI', async () => {
+    const all = buildSnippets('http://localhost:7411/mcp', 'cb_me_tok', PUBLISHED_CLI);
     for (const c of ['claude_code', 'codex', 'cursor']) {
       const fs = all.find((s) => s.client === c)!.file_sync!;
-      expect(fs.code).toMatch(/dist\/cli\.js" login --url http:\/\/localhost:7411 --token cb_me_tok/);
-      expect(fs.code).toMatch(/sync --watch/);
+      expect(fs.code).toContain('npx @carrybrain/cli login --url http://localhost:7411 --token cb_me_tok');
+      expect(fs.code).toMatch(/npx @carrybrain\/cli sync --watch/);
       expect(fs.code).not.toContain('npx carrybrain'); // that npm name belongs to another project
     }
     expect(all.find((s) => s.client === 'grok_bot')!.file_sync).toBeUndefined();
   });
 
-  it('without a CLI to run (Workers), the file sync step says so instead of showing a placeholder command', () => {
-    const fs = buildSnippets('https://app.carrybrain.com/mcp', 'cb_me_tok', null).find((s) => s.client === 'codex')!.file_sync!;
-    expect(fs.code).toBe('');
-    expect(fs.steps).toEqual(['File sync needs the CarryBrain CLI (coming soon).']);
+  it('the hosted brain (Workers) gets the same published command by default', () => {
+    const fs = buildSnippets('https://app.carrybrain.com/mcp', 'cb_me_tok').find((s) => s.client === 'codex')!.file_sync!;
+    expect(fs.code).toBe('npx @carrybrain/cli login --url https://app.carrybrain.com --token cb_me_tok\ncd your-repo && npx @carrybrain/cli sync --watch');
   });
 });
 

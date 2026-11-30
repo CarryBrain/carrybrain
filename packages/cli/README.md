@@ -1,30 +1,57 @@
 # @carrybrain/cli
 
-Connects your coding agents to your [CarryBrain](https://carrybrain.com) so they read it at the start of every session (`carrybrain install`), moves in what they already know (`carrybrain scan`), and keeps `AGENTS.md` and `CLAUDE.md` in your repos in sync, so agents that read those files (Codex, Cursor, Claude Code, and others) see the same facts as the agents connected over MCP.
+**One brain. Every agent you connect shares it.**
 
-It works the same against the hosted brain (`https://app.carrybrain.com`) and a self-hosted server. It's a small client: one file, no runtime dependencies, Node 22 or newer.
+[CarryBrain](https://carrybrain.com) is a shared memory for AI agents. Claude Code, Codex, Cursor and other MCP clients read the same brain and save what they learn, so the next agent you open already knows your stack, your clients and your rules.
 
-## Quick start
+This is the CarryBrain CLI. It connects your agents, moves in what they already know, and keeps `AGENTS.md` and `CLAUDE.md` in your repos in sync. It works the same with the hosted brain (https://app.carrybrain.com, free beta) and a self-hosted server. One file, no runtime dependencies.
 
-1. Sign in once per machine:
+## Install
 
-   ```sh
-   carrybrain login                     # or: carrybrain login --url http://localhost:7411
-   ```
+Node 22 or newer:
 
-   It prints a one-time code and opens CarryBrain at `/#/device`. Sign in there, enter the code and approve the computer. Its key is saved in `~/.config/carrybrain/config.json` (readable only by you). It never goes into the repo. Without a browser on that computer, make a key on the Connect page and run `carrybrain login --url URL --token <key>`.
-2. Connect your agents: `carrybrain install` finds them and gives each one its own key.
-3. In each repo:
+```sh
+npm install -g @carrybrain/cli
+carrybrain login
+carrybrain install
+```
 
-   ```sh
-   npx @carrybrain/cli sync --watch
-   ```
+That's it. `login` shows a code and opens CarryBrain in your browser: approve this computer there. `install` finds your agents and connects each one. Start a new session in any of them and it reads your brain first.
 
-To get a `carrybrain` command instead of `npx`, install it globally: `npm install -g @carrybrain/cli`.
+For a self-hosted brain, sign in with its address: `carrybrain login --url http://localhost:7411`.
 
-## What it writes
+> The npm name `carrybrain` belongs to an unrelated package. This one is `@carrybrain/cli`.
 
-Only the text between these markers is ever written. Everything else in the file is kept byte for byte:
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `carrybrain login` | Signs this computer in with a link. Prints a one-time code, opens `/#/device`, waits for you to approve. `--url URL` for your own server, `--name`, `--no-open`. |
+| `carrybrain login --url URL --token T` | Signs in with a key made on the Connect page, for a computer without a browser. |
+| `carrybrain install [agent...]` | Connects your agents: the MCP server plus a session-start hook that loads your brain. With no agent named, finds Claude Code, Codex, Cursor, Gemini CLI and VS Code Copilot. `--dry-run` shows every file it would change. `--project` also writes the repo's files (Cursor's CLI). |
+| `carrybrain scan` | Finds what your agents already wrote down and, after you say yes, sends it to CarryBrain for review. `--dry-run`, `--root DIR`, `--depth N`, `--yes`. |
+| `carrybrain sync` | Writes your brain into `AGENTS.md` and `CLAUDE.md` at the repo root, between two markers. `--watch`, `--pull`, `--check`. |
+| `carrybrain status` | Per agent: found, connected, reads every session. |
+| `carrybrain uninstall [agent...]` | Removes exactly what install added. |
+| `carrybrain import-skills <path>` | Sends `SKILL.md` files to CarryBrain. Each waits for your OK on the Brain page. |
+| `carrybrain --version`, `--help` | The version, and every command with its options. |
+
+Agents `install` can also name: `devin`, `cline`, `antigravity`, `claude-desktop`, `grok`, `openbot`. For those it prints the steps and changes nothing.
+
+## Privacy
+
+**Your key.** It stays in `~/.config/carrybrain/config.json`, readable only by you. It never goes into a repo or a project file. After a link sign-in, each agent gets its own key, which you can revoke on its own on the Connect page.
+
+**Install** edits only what it must:
+
+- It merges into existing files and finds its own entries by a marker. Everything else stays as it was.
+- It makes one `<file>.carrybrain.bak` before the first change, and refuses files that aren't valid JSON (it prints the steps instead).
+- A second run changes nothing. `uninstall` removes exactly what it added.
+- The hook (`carrybrain brief --hook <agent>`) waits at most 3 seconds and prints nothing if CarryBrain can't be reached, so a session always starts.
+
+**Scan** reads only the instruction files agents keep (CLAUDE.md, Claude Code memory, AGENTS.md, Cursor rules, GEMINI.md, skills). It never opens `.env` files, keys or `node_modules`, and drops lines that look like secrets before anything leaves your computer. **Nothing is sent until you say yes**, and nothing is saved until you press Save in your browser. `--dry-run` lists the files it would read and sends nothing.
+
+**Sync** writes only between these markers. Everything else in the file is kept byte for byte:
 
 ```
 <!-- carrybrain:start -->
@@ -35,41 +62,28 @@ Shared memory from CarryBrain. Edit facts in CarryBrain, not here. Updated 2026-
 <!-- carrybrain:end -->
 ```
 
-If a file doesn't exist yet, it's created with just the block. If the markers are broken (only one of them, or out of order), the file is skipped and nothing is overwritten. The open handoff for the project, if there is one, goes at the top of the block.
+If the markers are broken, the file is skipped and nothing is overwritten.
 
-## Commands
+## Install once, not with npx
 
-| Command | What it does |
-| --- | --- |
-| `carrybrain login [--url URL]` | Link sign-in: prints a code, opens `URL/#/device`, waits for you to approve, saves the key. `--name`, `--no-open`. |
-| `carrybrain login --url URL --token T` | Or: checks a key from the Connect page and saves it for that server. |
-| `carrybrain sync` | Writes the block into `AGENTS.md` and `CLAUDE.md` at the repo root. |
-| `carrybrain sync --watch [--interval S]` | Keeps the block current. Polls every 30 seconds (minimum 5) and only rewrites on change. |
-| `carrybrain sync --pull` | Saves lines you typed inside the block to CarryBrain (with the normal save checks), then rewrites the block. |
-| `carrybrain sync --check` | Writes nothing. Exits 1 if the block is out of date, for CI. |
-| `carrybrain import-skills <path>` | Sends `SKILL.md` files (`<path>/SKILL.md`, `<path>/*/SKILL.md` or one file) to CarryBrain. Each one waits for your OK on the Brain page, because an agent token can't prove you ran the command. To import without the wait, use More → Import in the web UI. |
-| `carrybrain install [agent...]` | Connects your coding agents: the MCP server plus a session-start hook that loads your brain at the start of every session. With no agent named, finds Claude Code, Codex, Cursor, Gemini CLI and VS Code Copilot on this computer. `--dry-run` shows every file it would change; `--project` also writes the repo's files (Cursor's CLI). |
-| `carrybrain uninstall [agent...]` | Removes exactly what install added. |
-| `carrybrain status` | Per agent: found, MCP, reads every session. |
-| `carrybrain scan` | Finds what your agents already wrote down (CLAUDE.md, Claude Code memory, AGENTS.md, Cursor rules, skills) and, after you say yes, sends it to CarryBrain for review in the browser. Nothing is saved until you press Save there. `--dry-run`, `--root DIR --depth N`, `--yes`. |
+Run `install` from the global install. Hooks call the CLI on every session, and npx keeps it in a cache that npm can delete. So `npx @carrybrain/cli install` stops with: "Install it first: npm install -g @carrybrain/cli, then run carrybrain install". After a global install, the hooks run the absolute path of `carrybrain`, which `npm update -g @carrybrain/cli` keeps in place.
 
-Install edits only what it must: it merges into existing files, finds its own entries by a marker, makes one `<file>.carrybrain.bak` before the first change, refuses files that aren't valid JSON (and prints the steps instead), and changes nothing on a second run. The hook (`carrybrain brief --hook <agent>`) waits at most 3 seconds and prints nothing if CarryBrain can't be reached, so a session always starts.
+Everything else works with npx too, for example `npx @carrybrain/cli sync`.
 
-Sync options:
+## Sync options
 
-- `--url`, `--token`: override the saved login.
-- `--topic a,b`: only facts in these topics.
-- `--project P`: the project for the handoff (default: the repo folder name).
-- `--force`: overwrite lines in the block that aren't in CarryBrain. Without it, a block with lines you typed is skipped, with a hint to run `--pull`.
+- `carrybrain sync --watch [--interval S]`: keeps the block current. Polls every 30 seconds (minimum 5) and rewrites only on change.
+- `carrybrain sync --pull`: saves lines you typed inside the block to CarryBrain (with the normal save checks), then rewrites it.
+- `carrybrain sync --check`: writes nothing, exits 1 if the block is out of date. For CI.
+- `--topic a,b` only these topics. `--project P` the project for the handoff (default: the repo folder name). `--force` overwrites lines in the block that aren't in CarryBrain.
+- `--url`, `--token` override the saved login.
 
-## Settings
+Each setting comes from the first place that has it:
 
-Each setting is taken from the first place that has it:
+- **Server:** `--url`, then `CARRYBRAIN_URL`, then `"url"` in `.carrybrain.json`, then the last `login`.
+- **Token:** `--token`, then `CARRYBRAIN_TOKEN`, then the token saved by `login` for that server.
 
-- **Server address:** `--url`, then `CARRYBRAIN_URL`, then `"url"` in `.carrybrain.json`, then the last `login`.
-- **Token:** `--token`, then `CARRYBRAIN_TOKEN`, then the token saved by `login` for that address.
-
-The repo root is the nearest folder, from the current one upward, that has a `.carrybrain.json` or a `.git`. Per-repo settings go in `.carrybrain.json` (commit it, but never put a token in it; one found there is ignored with a warning):
+Per-repo settings go in `.carrybrain.json` at the repo root. Commit it, but never put a token in it (one found there is ignored):
 
 ```json
 { "url": "https://app.carrybrain.com", "topics": ["stack", "style"], "project": "billing-app" }
@@ -77,17 +91,17 @@ The repo root is the nearest folder, from the current one upward, that has a `.c
 
 `CARRYBRAIN_CONFIG` sets a different path for the user config file. `XDG_CONFIG_HOME` is respected.
 
-## In CI
+In CI, with a read-only agent token:
 
 ```sh
 CARRYBRAIN_URL=https://app.carrybrain.com CARRYBRAIN_TOKEN=${{ secrets.CARRYBRAIN_TOKEN }} npx @carrybrain/cli sync --check
 ```
 
-Use a read-only agent token for CI.
+## Links
 
-## Running a server
-
-This package is only the client. The server (MCP endpoint, web UI, `serve`, `agent add`, `export`) is the CarryBrain app, which you can self-host or use at `https://app.carrybrain.com`.
+- Website: https://carrybrain.com
+- Hosted brain (free beta): https://app.carrybrain.com
+- Source, self-hosting and issues: https://github.com/carrybrain/carrybrain (this package is `packages/cli`)
 
 ## License
 

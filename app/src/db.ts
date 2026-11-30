@@ -18,9 +18,6 @@ export function tryChmod(path: string, mode: number): void {
 /** Package root (works from src/ under vitest and from dist/ after build). */
 export const APP_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** How this install's CLI is run, for the file-sync snippet (see snippets.ts). */
-export const NODE_CLI_COMMAND = `node "${join(APP_ROOT, 'dist', 'cli.js')}"`;
-
 /**
  * Opens a SQLite file and applies the migrations (src/migrations.ts) that haven't run yet.
  * `only` limits which migrations run (tests use it to build a brain on an older schema).

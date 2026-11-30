@@ -38,8 +38,10 @@ export interface Ctx {
   which: (cmd: string) => string | null;
   /** Runs a command without a shell; input goes to its stdin (how the token reaches claude mcp add-json). */
   run: (cmd: string, args: string[], input?: string) => RunResult;
-  /** How a hook runs this CLI: "carrybrain" when that is on PATH and is us, else node plus this script's path. */
+  /** How a hook runs this CLI: the absolute path of the carrybrain on PATH when that is us, else node plus this script's path. */
   self: string;
+  /** Set when this CLI runs from a cache that can be deleted (npx and the like): install refuses, see ephemeralScript(). */
+  ephemeral: string | null;
   configPath: string;
   fetch: typeof fetch;
 }
@@ -62,6 +64,7 @@ export function defaultCtx(over: Partial<Ctx> = {}): Ctx {
       return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr || (r.error ? r.error.message : '') };
     }),
     self: over.self ?? selfCommand(which),
+    ephemeral: over.ephemeral !== undefined ? over.ephemeral : ephemeralScript(),
     configPath: over.configPath ?? userConfigPath(env),
     fetch: over.fetch ?? fetch,
   };
@@ -98,16 +101,35 @@ export function winCommand(cmd: string, args: string[], readText: (p: string) =>
 const q = (s: string) => (/^[\w./:@=-]+$/.test(s) ? s : `"${s.replace(/(["\\$`])/g, '\\$1')}"`);
 
 /**
- * The command a hook runs. "carrybrain" only when the carrybrain on PATH is this very script (the npm name
- * "carrybrain" belongs to an unrelated package); otherwise node and the absolute path of this script, quoted.
+ * The command a hook runs. When the carrybrain on PATH is this very script (the npm name "carrybrain" belongs to an
+ * unrelated package), its absolute path: after npm install -g that is the bin link (/opt/homebrew/bin/carrybrain,
+ * ~/.nvm/versions/node/v22.x/bin/carrybrain), which npm update -g keeps in place, and a hook doesn't depend on the
+ * agent's PATH. Otherwise node and the absolute path of this script, quoted.
  */
 export function selfCommand(which: (cmd: string) => string | null = findOnPath, script = process.argv[1]): string {
   const onPath = which('carrybrain');
   try {
-    if (onPath && script && realpathSync(onPath) === realpathSync(script)) return 'carrybrain';
+    if (onPath && script && realpathSync(onPath) === realpathSync(script)) return q(resolve(onPath));
   } catch { /* fall through */ }
   return `${q(process.execPath)} ${q(resolve(script ?? 'carrybrain.js'))}`;
 }
+
+/** Package runners that keep the package in a cache they may delete: npx (_npx), pnpm and yarn dlx, bunx. */
+const EPHEMERAL = /[\\/](?:_npx|dlx|dlx-[^\\/]*|bunx-[^\\/]*)[\\/]/i;
+
+/**
+ * The script's path when it runs from such a cache, else null. A hook written from there would point at a file npm
+ * can remove at any time, and every session of that agent would then start without the brain.
+ */
+export function ephemeralScript(script = process.argv[1]): string | null {
+  if (!script) return null;
+  let real = script;
+  try { real = realpathSync(script); } catch { /* the path as given */ }
+  return EPHEMERAL.test(script) || EPHEMERAL.test(real) ? real : null;
+}
+
+export const EPHEMERAL_MESSAGE = 'install writes hooks that run this CLI, and npx keeps it in a cache npm can delete.\n' +
+  'Install it first: npm install -g @carrybrain/cli, then run carrybrain install';
 
 /** Our hook handler, whatever path the CLI was run from: "... carrybrain[.js]["] brief --hook <agent>". */
 export const OUR_HOOK = /(?:^|[\s"'/\\])carrybrain(?:\.js|\.mjs)?["']?\s+brief\s+--hook(?:\s|$)/;
@@ -922,6 +944,7 @@ export function hasOurHook(ctx: Ctx, id: AgentId): boolean {
 }
 
 export async function runInstall(ctx: Ctx, names: string[], o: InstallOpts): Promise<number> {
+  if (ctx.ephemeral) throw new Error(EPHEMERAL_MESSAGE);
   const { auto, manual } = pickAgents(ctx, names);
   // OpenBot's teammates are Codex and Claude Code sessions with their own setup: offer to connect those first.
   if (manual.some((a) => a.id === 'openbot') && !o.dry && !o.token && o.confirm) {

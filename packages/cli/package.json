@@ -1,18 +1,27 @@
 {
   "name": "@carrybrain/cli",
   "version": "0.1.0",
-  "description": "Connect your agents to CarryBrain (hosted or self-hosted): install, scan, and AGENTS.md / CLAUDE.md sync.",
+  "description": "One brain. Every agent you connect shares it. The CarryBrain CLI: connect your agents, scan what they know, sync memory files.",
+  "keywords": [
+    "mcp",
+    "ai-agents",
+    "memory",
+    "claude-code",
+    "codex",
+    "cursor",
+    "agents-md"
+  ],
+  "homepage": "https://carrybrain.com",
+  "bugs": {
+    "url": "https://github.com/carrybrain/carrybrain/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/carrybrain/carrybrain.git",
+    "directory": "packages/cli"
+  },
   "license": "AGPL-3.0-only",
   "type": "module",
-  "homepage": "https://carrybrain.com",
-  "keywords": [
-    "carrybrain",
-    "agents",
-    "mcp",
-    "agents.md",
-    "claude.md",
-    "memory"
-  ],
   "bin": {
     "carrybrain": "dist/carrybrain.js"
   },
@@ -24,6 +33,10 @@
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public",
+    "provenance": false
+  },
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json",
@@ -34,13 +47,5 @@
     "@types/node": "22.20.7",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/carrybrain/carrybrain.git",
-    "directory": "packages/cli"
-  },
-  "bugs": {
-    "url": "https://github.com/carrybrain/carrybrain/issues"
   }
 }

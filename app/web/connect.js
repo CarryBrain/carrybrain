@@ -137,7 +137,7 @@ async function renderList(main) {
 }
 
 /**
- * "Other ways to connect" and the one-time CLI setup (spec 6.19, 6.21): get the CLI (not on npm yet), carrybrain login
+ * "Other ways to connect" and the one-time CLI setup (spec 6.19, 6.21): npm install -g @carrybrain/cli, carrybrain login
  * (a code to approve in the browser, #/device), then carrybrain install. Fallbacks: a key made here for a computer
  * without a browser, and the manual flow. row: one agent (A), or null (B).
  */
@@ -165,8 +165,10 @@ function cliHelp(data, row) {
     h('summary', {}, row ? 'Other ways to connect' : 'First time? Get the CLI'),
     h('div', { class: 'other-body' },
       h('h2', { class: 'other-h' }, '1. Get the CLI'),
-      h('p', { class: 'muted' }, "The carrybrain command isn't on npm yet. Build it from the repo (Node 22 or newer):"),
-      command('git clone https://github.com/carrybrain/carrybrain\ncd carrybrain/packages/cli && npm ci && npm run build && npm link', 'Build the CLI'),
+      h('p', { class: 'muted' }, 'Install it once with npm (Node 22 or newer). It gives you the carrybrain command.'),
+      command('npm install -g @carrybrain/cli', 'Install the CLI'),
+      h('p', { class: 'fineprint' }, 'Or build it from the repo: packages/cli in ',
+        h('a', { href: 'https://github.com/carrybrain/carrybrain', target: '_blank', rel: 'noopener' }, 'github.com/carrybrain/carrybrain'), '.'),
       h('h2', { class: 'other-h' }, '2. Sign in once'),
       h('p', { class: 'muted' }, 'It shows a code and opens this site. Approve the computer there; no key to copy.'),
       command(loginCmd, 'Sign-in command'),

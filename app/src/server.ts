@@ -8,7 +8,8 @@ import { extname, join, normalize as normPath, sep } from 'node:path';
 import { clientIp, requestScheme, type SessionStore } from './auth.js';
 import type { Config } from './config.js';
 import { createHandler, isAppPath, MAX_BODY, requireHttps, securityHeaders, type AppHandler, type Scheme } from './app.js';
-import { APP_ROOT, NODE_CLI_COMMAND } from './db.js';
+import { APP_ROOT } from './db.js';
+import { PUBLISHED_CLI } from './snippets.js';
 import type { Tenancy } from './tenancy.js';
 import { NodeBackups } from './backup.js';
 import { createNodeHosted, type NodeHostedOptions } from './hosted/node.js';
@@ -63,11 +64,11 @@ export function createApp(cfg: Config, tenancy: Tenancy, opts: AppOptions = {}):
   }
   // Hosted: accounts, signed tokens and one brain per user (src/hosted/). Self-host: exactly as before.
   const handler = cfg.mode === 'hosted'
-    ? createNodeHosted(tenancy, { ...opts.hosted, publicUrl: cfg.publicUrl, cliCommand: NODE_CLI_COMMAND, restore: backups }).handler
+    ? createNodeHosted(tenancy, { ...opts.hosted, publicUrl: cfg.publicUrl, cliCommand: PUBLISHED_CLI, restore: backups }).handler
     : createHandler(
       { mode: cfg.mode, publicUrl: cfg.publicUrl, adminPassword: cfg.adminPassword, loopback },
       {
-        tenancy, sessionSecret: sessionSecret(tenancy), sessions: sessionStore(tenancy), cliCommand: NODE_CLI_COMMAND, restore: backups,
+        tenancy, sessionSecret: sessionSecret(tenancy), sessions: sessionStore(tenancy), cliCommand: PUBLISHED_CLI, restore: backups,
         // The CLI's device sign-in: codes in index.sqlite (never in the brain file), agents made in the brain "me".
         device: new DeviceFlow(asyncSql(tenancy.index), { key: sessionSecret(tenancy), publicUrl: cfg.publicUrl, mint: tenancyMint(tenancy) }),
       },

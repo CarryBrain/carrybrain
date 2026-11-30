@@ -225,10 +225,9 @@ describe('agents over MCP', () => {
     expect(a.token).toMatch(/^cb_me_/);
     expect(a.mcp_url).toBe(`${BASE}/mcp`);
     expect(a.snippets.find((s: any) => s.client === 'codex').code).toContain(`${BASE}/mcp`);
-    // No CLI to run on Workers yet: no placeholder command.
+    // The Worker shows the published CLI (PUBLISHED_CLI), with this brain's address.
     const fileSync = a.snippets.find((s: any) => s.client === 'codex').file_sync;
-    expect(fileSync.code).toBe('');
-    expect(fileSync.steps).toEqual(['File sync needs the CarryBrain CLI (coming soon).']);
+    expect(fileSync.code).toBe(`npx @carrybrain/cli login --url ${BASE} --token ${a.token}\ncd your-repo && npx @carrybrain/cli sync --watch`);
 
     const A = await mcp(a.token);
     expect(A.getInstructions()).toMatch(/Call get_brief/);

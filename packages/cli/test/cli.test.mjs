@@ -3,16 +3,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CLI = fileURLToPath(new URL('../dist/carrybrain.js', import.meta.url));
 
-function run(args, { home, input = '' } = {}) {
+function run(args, { home, input = '', script = CLI } = {}) {
   const h = home ?? mkdtempSync(join(tmpdir(), 'cb-cli-home-'));
-  const r = spawnSync(process.execPath, [CLI, ...args], {
+  const r = spawnSync(process.execPath, [script, ...args], {
     cwd: h, input, encoding: 'utf8', timeout: 15_000,
     env: { HOME: h, XDG_CONFIG_HOME: join(h, '.config'), PATH: '/usr/bin:/bin', CARRYBRAIN_NO_OPEN: '1' },
   });
@@ -31,6 +31,39 @@ test('--help lists install, uninstall, status and scan', () => {
   assert.equal(r.status, 0);
   for (const c of ['carrybrain login', 'carrybrain install', 'carrybrain uninstall', 'carrybrain status', 'carrybrain scan', 'carrybrain sync']) assert.ok(r.stdout.includes(c), c);
   assert.ok(r.stdout.indexOf('carrybrain login') < r.stdout.indexOf('carrybrain sync'), 'login comes first');
+});
+
+test('--version prints the package version; --help lists every command', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const v = run(['--version']);
+  assert.equal(v.status, 0);
+  assert.equal(v.stdout.trim(), pkg.version);
+  const h = run(['--help']).stdout;
+  for (const c of ['login', 'install', 'uninstall', 'status', 'brief --hook', 'scan', 'sync', 'import-skills', '--version']) assert.ok(h.includes(`carrybrain ${c}`), c);
+});
+
+test('the bundle starts with a node shebang and is executable', () => {
+  assert.match(readFileSync(CLI, 'utf8'), /^#!\/usr\/bin\/env node\n/);
+  assert.ok(statSync(CLI).mode & 0o111);
+});
+
+test('install refuses to run from the npx cache (hooks would point at a file npm can delete), writes nothing', () => {
+  const home = signedIn();
+  mkdirSync(join(home, '.cursor'));
+  const npxDir = join(home, '.npm', '_npx', '6f1c2a', 'node_modules', '@carrybrain', 'cli', 'dist');
+  mkdirSync(npxDir, { recursive: true });
+  copyFileSync(CLI, join(npxDir, 'carrybrain.js'));
+  for (const extra of [[], ['--dry-run']]) {
+    const r = run(['install', 'cursor', ...extra], { home, script: join(npxDir, 'carrybrain.js') });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Install it first: npm install -g @carrybrain\/cli, then run carrybrain install/);
+  }
+  assert.equal(existsSync(join(home, '.cursor', 'mcp.json')), false);
+  assert.equal(existsSync(join(home, '.cursor', 'hooks.json')), false);
+  // The hook itself still runs from anywhere: nothing, exit 0.
+  const hook = run(['brief', '--hook', 'cursor'], { home, script: join(npxDir, 'carrybrain.js'), input: '{}' });
+  assert.equal(hook.status, 0);
+  rmSync(home, { recursive: true, force: true });
 });
 
 test('login refuses plain http off this machine, and says what is wrong when the server is down', () => {

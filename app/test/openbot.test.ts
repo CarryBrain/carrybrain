@@ -14,7 +14,7 @@ const URL_ = 'https://brain.example/mcp';
 const TOKEN = 'cb_me_tok';
 
 describe('snippets', () => {
-  const byClient = Object.fromEntries(buildSnippets(URL_, TOKEN, null).map((s) => [s.client, s]));
+  const byClient = Object.fromEntries(buildSnippets(URL_, TOKEN).map((s) => [s.client, s]));
 
   it('OpenBot: a desktop app that runs Codex and Claude Code, not a chat bot; local addresses are fine', () => {
     const s = byClient.openbot;
@@ -25,7 +25,7 @@ describe('snippets', () => {
     expect(all).toContain('Connectors and MCP servers');
     expect(s.code).toBe(`URL: ${URL_}\nHeader: Authorization: Bearer ${TOKEN}`);
     expect(s.docs_url).toBe('https://github.com/nightly-labs/openbot');
-    const local = buildSnippets('http://localhost:7411/mcp', TOKEN, null).find((x) => x.client === 'openbot')!;
+    const local = buildSnippets('http://localhost:7411/mcp', TOKEN).find((x) => x.client === 'openbot')!;
     expect(local.note).not.toMatch(/public/);
   });
 
@@ -38,7 +38,7 @@ describe('snippets', () => {
     expect(s.code).toContain(`HTTP header: Authorization: Bearer ${TOKEN}`);
     expect(s.code).toContain(`${URL_}?token=${TOKEN}`);
     expect(s.code).not.toMatch(/Add this MCP server and keep it connected/);
-    const local = buildSnippets('http://localhost:7411/mcp', TOKEN, null).find((x) => x.client === 'grok_bot')!;
+    const local = buildSnippets('http://localhost:7411/mcp', TOKEN).find((x) => x.client === 'grok_bot')!;
     expect(local.note).toMatch(/refuses localhost/);
   });
 

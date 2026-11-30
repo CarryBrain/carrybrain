@@ -9,7 +9,7 @@ import { AGENT_KINDS, HttpError, type AgentKind, type AgentRow, type Brain, type
 import { hostedAuth, LoginLimiter, memorySessionStore, selfHostAuth, type SessionStore, type UiAuth } from './auth.js';
 import type { Mode } from './config.js';
 import { buildMcpServer } from './mcp.js';
-import { buildSnippets, HOUSE_RULE, snippetClientFor } from './snippets.js';
+import { buildSnippets, HOUSE_RULE, PUBLISHED_CLI, snippetClientFor } from './snippets.js';
 import type { RestoreService } from './restore.js';
 import { READ_PROMPT } from './briefclose.js';
 import { DeviceFlow, cleanLabel, isDevicePath } from './device.js';
@@ -61,8 +61,8 @@ export interface AppDeps {
   loginLimiter?: LoginLimiter;
   /** The session epoch (sign-out ends every session). Node: index.sqlite. Workers: the Durable Object. */
   sessions?: SessionStore;
-  /** How the CLI is run, for the file-sync snippet. null or unset: no CLI to run yet (Workers). */
-  cliCommand?: string | null;
+  /** How the CLI is run, for the file-sync snippet. Unset: PUBLISHED_CLI (snippets.ts). */
+  cliCommand?: string;
   /**
    * Hosted only: who is signed in. The hosted front (src/hosted/front.ts) checks the session cookie against the user
    * directory before the request gets here and passes the result on; see trustedSessionAuth(). Unset: the phase-1 stub.
@@ -207,7 +207,7 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
   const passwordless = cfg.mode === 'self-host' && !cfg.adminPassword; // loopback only (checked above)
   const publicOrigin = new URL(cfg.publicUrl).origin;
   const loginLimiter = deps.loginLimiter ?? new LoginLimiter();
-  const cli = deps.cliCommand ?? null;
+  const cli = deps.cliCommand ?? PUBLISHED_CLI;
 
   /**
    * Browser-facing checks for every /api request (CSRF and DNS rebinding). /mcp and /agent/* use bearer tokens

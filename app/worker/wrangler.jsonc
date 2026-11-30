@@ -48,7 +48,7 @@
 
   // Each brain backs itself up from its own daily alarm (BrainDO.alarm, 03:00-06:00 UTC, fixed per user). This weekly
   // cron (Sundays 03:17 UTC) only checks that every brain has that alarm: one cheap RPC per brain.
-  "triggers": { "crons": ["17 3 * * 0"] },
+  "triggers": { "crons": ["17 3 * * SUN"] },
 
   "vars": {
     "PUBLIC_URL": "https://app.carrybrain.com",

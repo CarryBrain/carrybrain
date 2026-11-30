@@ -30,7 +30,11 @@ ${CLIENT_HELP}
                                         ran this). To import without the wait, use More → Import in the web UI.
                                         Same --url / --token as sync.
 
-  URL is your CarryBrain address, e.g. https://app.carrybrain.com or http://localhost:7411.`;
+  carrybrain --version                  Print the version
+  carrybrain --help                     This help
+
+  URL is your CarryBrain address, e.g. https://app.carrybrain.com or http://localhost:7411.
+  More: https://carrybrain.com and https://github.com/carrybrain/carrybrain`;
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(`--${name}`);

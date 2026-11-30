@@ -27,19 +27,18 @@ export interface FileSyncStep {
   code: string;
 }
 
-// TODO(npm): the npm name "carrybrain" belongs to an unrelated package (checked 29 Nov 2026), so the
-// snippet must not say `npx carrybrain`. Until our CLI is published under its own name, the Node server passes
-// its own dist/cli.js (NODE_CLI_COMMAND in db.ts). The Worker (hosted) has no local install, so it passes null and
-// the step says the CLI is coming instead of showing a command that can't run. Pass `npx <published-name>` once it ships.
-export const CLI_COMING_SOON = 'File sync needs the CarryBrain CLI (coming soon).';
+/**
+ * The published client (packages/cli, @carrybrain/cli on npm). The npm name "carrybrain" belongs to an unrelated
+ * package, so a snippet never says `npx carrybrain`. npx is fine for login and sync (they leave nothing behind);
+ * install refuses to run from npx, because hooks must not point into the npx cache (see install.ts).
+ */
+export const PUBLISHED_CLI = 'npx @carrybrain/cli';
 
-/** cli: how the CLI is run, or null when there is none to run yet (code is then empty). */
-export function fileSyncStep(mcpUrl: string, token: string, cli: string | null): FileSyncStep {
+/** cli: how the CLI is run (default: the published one, which works from any computer). */
+export function fileSyncStep(mcpUrl: string, token: string, cli: string = PUBLISHED_CLI): FileSyncStep {
   const base = mcpUrl.replace(/\/mcp$/, '');
-  const title = 'Also keep AGENTS.md / CLAUDE.md in sync (optional)';
-  if (!cli) return { title, steps: [CLI_COMING_SOON], language: 'bash', code: '' };
   return {
-    title,
+    title: 'Also keep AGENTS.md / CLAUDE.md in sync (optional)',
     steps: [
       'Sign in once per machine. The token goes in ~/.config/carrybrain/config.json, never in the repo.',
       'Run sync in each repo. The facts go between <!-- carrybrain:start --> and <!-- carrybrain:end -->; text outside those markers is never touched.',
@@ -51,7 +50,7 @@ export function fileSyncStep(mcpUrl: string, token: string, cli: string | null):
   };
 }
 
-export function buildSnippets(mcpUrl: string, token: string, cli: string | null): Snippet[] {
+export function buildSnippets(mcpUrl: string, token: string, cli: string = PUBLISHED_CLI): Snippet[] {
   const urlWithToken = `${mcpUrl}?token=${token}`;
   const isLocal = /\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(mcpUrl);
   const fileSync = fileSyncStep(mcpUrl, token, cli);

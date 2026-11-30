@@ -46,6 +46,7 @@ Three moments. Only the first needs you.
 - **Freshness:** facts carry a last-confirmed date. Dated facts ("until 15 Dec") expire, old ones are marked, and one stale fact a week asks "Still true?".
 - **Skills and routines:** a new agent gets how you work, not just what you know. Skills from agents always wait for your OK. Routines can be moved from one agent to another without a gap.
 - **Import:** paste an answer from another AI, or drop `AGENTS.md`, `CLAUDE.md`, notes or `SKILL.md` files, and preview what will be saved.
+- **The CLI:** `npm install -g @carrybrain/cli`. `carrybrain install` connects your coding agents and adds a session-start hook, so every session starts with the brief. `carrybrain scan` moves in what they already wrote down.
 - **File sync:** `carrybrain sync` keeps a block of shared memory in `AGENTS.md` and `CLAUDE.md`, and writes skills to `.claude/skills/`.
 - **Export** as Markdown or JSON, any time.
 - **Restore a day:** put the brain back to any of the last 30 days, and undo it.
@@ -111,7 +112,18 @@ Then open http://127.0.0.1:8787. Hosted mode on Workers (D1 user directory, emai
 
 ## Connect your agents
 
-Add an agent in the web UI (Connect) or with the CLI:
+The quickest way is the CLI (Node 22 or newer):
+
+```bash
+npm install -g @carrybrain/cli
+carrybrain login        # shows a code and opens CarryBrain: approve this computer there
+carrybrain install      # finds Claude Code, Codex, Cursor, Gemini CLI and VS Code Copilot and connects each one
+carrybrain scan         # optional: moves in what your agents already wrote down, after you say yes
+```
+
+On a self-hosted brain, sign in with `carrybrain login --url http://localhost:7411` (or your `PUBLIC_URL`). Each agent gets its own key and a hook that loads the brief at the start of every session. `carrybrain uninstall` removes exactly what install added. Details: [packages/cli/README.md](packages/cli/README.md).
+
+To connect by hand, add an agent in the web UI (Connect) or with the server's CLI:
 
 ```bash
 cd app
@@ -158,18 +170,15 @@ Give each agent the house rule for its instructions file: *Use CarryBrain: call 
 
 ### File sync for coding agents
 
-The CLI writes the brief into `AGENTS.md` and `CLAUDE.md` between two markers and never touches the rest of the file. It is not on npm yet, so build it from `packages/cli`:
+The CLI writes the brief into `AGENTS.md` and `CLAUDE.md` between two markers and never touches the rest of the file:
 
 ```bash
-cd packages/cli
-npm ci
-npm run build                                   # writes dist/carrybrain.js
-node dist/carrybrain.js login --url http://localhost:7411 --token <agent token>
+carrybrain login                                # once per computer
 cd /path/to/your/repo
-node /path/to/packages/cli/dist/carrybrain.js sync --watch
+carrybrain sync --watch                         # or, without installing: npx @carrybrain/cli sync --watch
 ```
 
-The server install has the same commands as `node app/dist/cli.js sync`. See [packages/cli/README.md](packages/cli/README.md).
+To work on the CLI itself, build it from `packages/cli` (`npm ci && npm run build && npm link`). The server install has the same commands as `node app/dist/cli.js sync`. See [packages/cli/README.md](packages/cli/README.md).
 
 ## How it works
 
@@ -236,7 +245,7 @@ Hosted mode adds `TOKEN_SIGNING_KEY`, `RESEND_API_KEY`, `MAIL_FROM`, `MAX_USERS`
 | `app/scripts/` | Smoke test, demo seed, quick tunnel, R2 restore. |
 | `app/eval/` | Labelled cases comparing the rules and the Jev judge. |
 | `app/skills/` | The save skill for agent platforms. |
-| `packages/cli/` | `@carrybrain/cli`, the file-sync client (one file, no runtime dependencies). |
+| `packages/cli/` | `@carrybrain/cli` on npm: login, install, scan and file sync (one file, no runtime dependencies). |
 | `docs/` | Design notes (backups). |
 
 ## Contributing

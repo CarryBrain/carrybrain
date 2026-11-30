@@ -8,10 +8,9 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { AGENT_KINDS, type AgentKind, type Scope } from './brain.js';
 import { loadConfig, mcpUrl } from './config.js';
 import { judgeFromEnv } from './judge.js';
-import { NODE_CLI_COMMAND } from './db.js';
 import { buildMcpServer } from './mcp.js';
 import { createApp } from './server.js';
-import { buildSnippets, snippetClientFor } from './snippets.js';
+import { buildSnippets, PUBLISHED_CLI, snippetClientFor } from './snippets.js';
 import { SELF_HOST_USER, Tenancy } from './tenancy.js';
 import { CLIENT_HELP, runClientCommand } from './clientcli.js';
 import { DEFAULT_INTERVAL_S, resolveSettings, runImportSkills, runSync, watchSync } from './sync.js';
@@ -145,7 +144,7 @@ async function main(argv: string[]) {
       if (!name) throw new Error('Usage: carrybrain agent add <name> [--kind K] [--scope read|write]');
       if (!AGENT_KINDS.includes(kind)) throw new Error(`--kind must be one of ${AGENT_KINDS.join(', ')}`);
       const { agent, token } = tenancy.createAgent(userId, { name, kind, scope: (flag(args, 'scope') ?? 'write') as Scope });
-      const snippet = buildSnippets(mcpUrl(cfg), token, NODE_CLI_COMMAND).find((s) => s.client === snippetClientFor(kind))!;
+      const snippet = buildSnippets(mcpUrl(cfg), token, PUBLISHED_CLI).find((s) => s.client === snippetClientFor(kind))!;
       console.log(`Added agent #${agent.id} "${agent.name}" (${agent.kind}, ${agent.scope}).\n`);
       console.log(`Token (shown once, store it now):\n  ${token}\n`);
       console.log(`MCP URL: ${mcpUrl(cfg)}\n`);

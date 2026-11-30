@@ -19,6 +19,7 @@ import { NO_MAILER, mailerFromEnv, type Mailer } from './mailer.js';
 import { forBrain, hostedFront, turnstileCsp } from './front.js';
 import { DeviceFlow, isDevicePath, tenancyMint } from '../device.js';
 import { HttpError } from '../errors.js';
+import { PUBLISHED_CLI } from '../snippets.js';
 
 export interface NodeHostedOptions {
   publicUrl: string;
@@ -27,7 +28,7 @@ export interface NodeHostedOptions {
   mailer?: Mailer;
   fetch?: typeof fetch;
   now?: () => number;
-  cliCommand?: string | null;
+  cliCommand?: string;
   restore?: RestoreService;
   /** Tests: override parts of the config (oauth clients, maxUsers, founderEmail). */
   config?: Partial<HostedConfig>;
@@ -88,7 +89,7 @@ export function createNodeHosted(tenancy: Tenancy, opts: NodeHostedOptions): Nod
     if (!h) {
       h = createHandler(
         { mode: 'hosted', publicUrl: cfg.publicUrl, adminPassword: undefined, loopback: false },
-        { tenancy, sessionSecret: cfg.sessionSecret, uiAuth: trustedSessionAuth(brainId), cliCommand: opts.cliCommand ?? null, restore: opts.restore, device },
+        { tenancy, sessionSecret: cfg.sessionSecret, uiAuth: trustedSessionAuth(brainId), cliCommand: opts.cliCommand ?? PUBLISHED_CLI, restore: opts.restore, device },
       );
       handlers.set(brainId, h);
     }
@@ -96,7 +97,7 @@ export function createNodeHosted(tenancy: Tenancy, opts: NodeHostedOptions): Nod
   };
   const anyHandler = createHandler(
     { mode: 'hosted', publicUrl: cfg.publicUrl, adminPassword: undefined, loopback: false },
-    { tenancy, sessionSecret: cfg.sessionSecret, cliCommand: opts.cliCommand ?? null, restore: opts.restore },
+    { tenancy, sessionSecret: cfg.sessionSecret, cliCommand: opts.cliCommand ?? PUBLISHED_CLI, restore: opts.restore },
   );
 
   const handler: AppHandler = async (req, info) => {

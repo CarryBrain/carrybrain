@@ -14,7 +14,7 @@ import type { Config } from '../src/config.js';
 import { writeLogin } from '../src/sync.js';
 import {
   BACKUP_SUFFIX, CODEX_TOKEN_ENV, masked, OUR_HOOK, TOML_END, applyTomlBlock, defaultCtx, hookOutput, runHookBrief, runInstall, runStatus,
-  runUninstall, selfCommand, winCommand, type Ctx,
+  runUninstall, selfCommand, winCommand, ephemeralScript, EPHEMERAL_MESSAGE, type Ctx,
 } from '../src/install.js';
 import { PRECOMPACT_NOTE } from '../src/briefclose.js';
 import { runClientCommand } from '../src/clientcli.js';
@@ -378,6 +378,48 @@ describe('dry run, tokens and status', () => {
     expect(selfCommand(() => null, '/x/dist/carrybrain.js')).toMatch(/".*node.*"|\S*node\S* \/x\/dist\/carrybrain\.js/);
     for (const c of ['carrybrain brief --hook codex', '"/usr/bin/node" "/a b/dist/carrybrain.js" brief --hook cursor', '/usr/local/bin/carrybrain brief --hook gemini']) expect(OUR_HOOK.test(c)).toBe(true);
     for (const c of ['carrybrain sync', 'echo carrybrain', 'mycarrybrain brief --hook x']) expect(OUR_HOOK.test(c)).toBe(false);
+  });
+
+  it('after npm install -g, the hook runs the absolute path of the bin link, which npm update -g keeps', () => {
+    const prefix = mkdtempSync(join(tmpdir(), 'cb-prefix-'));
+    const script = join(prefix, 'lib', 'node_modules', '@carrybrain', 'cli', 'dist', 'carrybrain.js');
+    mkdirSync(join(prefix, 'lib', 'node_modules', '@carrybrain', 'cli', 'dist'), { recursive: true });
+    mkdirSync(join(prefix, 'bin'));
+    writeFileSync(script, '#!/usr/bin/env node\n');
+    const bin = join(prefix, 'bin', 'carrybrain');
+    symlinkSync('../lib/node_modules/@carrybrain/cli/dist/carrybrain.js', bin);
+    // node may report the link or the file it points to as argv[1]: either way, the link goes in the hook.
+    for (const argv1 of [bin, script]) expect(selfCommand(() => bin, argv1)).toBe(bin);
+    expect(OUR_HOOK.test(`${bin} brief --hook codex`)).toBe(true);
+    // A carrybrain on PATH that isn't this script (the unrelated npm package): node plus our own path.
+    const other = join(prefix, 'bin', 'other');
+    writeFileSync(other, '');
+    expect(selfCommand(() => other, script)).toContain(script);
+    rmSync(prefix, { recursive: true, force: true });
+  });
+
+  it('install refuses to run from npx and other package-runner caches, and writes nothing', async () => {
+    for (const p of [
+      '/home/a/.npm/_npx/6f1c2a/node_modules/@carrybrain/cli/dist/carrybrain.js',
+      '/home/a/.npm/_npx/6f1c2a/node_modules/.bin/carrybrain',
+      'C:\\Users\\a\\AppData\\Local\\npm-cache\\_npx\\6f1c2a\\node_modules\\@carrybrain\\cli\\dist\\carrybrain.js',
+      '/home/a/.cache/pnpm/dlx/abc/node_modules/@carrybrain/cli/dist/carrybrain.js',
+      '/tmp/xfs-1a2b/dlx-4242/node_modules/@carrybrain/cli/dist/carrybrain.js',
+      '/tmp/bunx-501-@carrybrain/cli@latest/node_modules/@carrybrain/cli/dist/carrybrain.js',
+    ]) expect(ephemeralScript(p), p).not.toBeNull();
+    for (const p of [
+      '/opt/homebrew/lib/node_modules/@carrybrain/cli/dist/carrybrain.js', '/usr/local/bin/carrybrain',
+      '/home/a/.nvm/versions/node/v22.11.0/bin/carrybrain', '/home/a/code/carrybrain/packages/cli/dist/carrybrain.js',
+    ]) expect(ephemeralScript(p), p).toBeNull();
+
+    mkdirSync(join(home, '.cursor'), { recursive: true });
+    for (const dry of [false, true]) {
+      await expect(runInstall(ctxFor(home, { ephemeral: '/home/a/.npm/_npx/6f1c2a/node_modules/.bin/carrybrain' }), ['cursor'], { dry }))
+        .rejects.toThrow(EPHEMERAL_MESSAGE);
+    }
+    expect(EPHEMERAL_MESSAGE).toContain('Install it first: npm install -g @carrybrain/cli, then run carrybrain install');
+    expect(existsSync(join(home, '.cursor', 'mcp.json'))).toBe(false);
+    expect(existsSync(join(home, '.cursor', 'hooks.json'))).toBe(false);
   });
 });
 

@@ -28,6 +28,7 @@ import { forBrain, hostedFront, turnstileCsp } from '../src/hosted/front.js';
 import { ACCOUNTS_IP_HEADER, ACCOUNTS_SCHEME_HEADER, AccountsDO, accountsShard, directoryStore } from './accounts.js';
 import { judgeFromEnv } from '../src/judge.js';
 import { pruneDrafts } from '../src/importdrafts.js';
+import { PUBLISHED_CLI } from '../src/snippets.js';
 import { DeviceFlow, DEVICE_AGENT_KIND, isDevicePath, tenancyMint, type DeviceMint } from '../src/device.js';
 import { asyncSql } from '../src/sql.js';
 import { directoryDb } from './d1-sql.js';
@@ -476,9 +477,8 @@ export class BrainDO extends DurableObject<Env> {
       });
       this.handler = createHandler(
         { mode: mode(this.env), publicUrl: this.env.PUBLIC_URL.replace(/\/+$/, ''), adminPassword: this.env.ADMIN_PASSWORD, loopback: false },
-        // cliCommand null: there is no CLI to install yet, so the file-sync step says so instead of a placeholder command.
         {
-          tenancy: this.tenancy!, sessionSecret: this.env.SESSION_SECRET ?? '', sessions: this.sessionStore(), loginLimiter: this.loadLimiter(), cliCommand: null, restore,
+          tenancy: this.tenancy!, sessionSecret: this.env.SESSION_SECRET ?? '', sessions: this.sessionStore(), loginLimiter: this.loadLimiter(), cliCommand: PUBLISHED_CLI, restore,
           device: await this.deviceFlow(),
           // Hosted: the front checked the session against D1; this brain trusts its header, for this brain only.
           ...(mode(this.env) === 'hosted' ? { uiAuth: trustedSessionAuth(userId) } : {}),
