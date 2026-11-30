@@ -20,8 +20,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            packages/cli/package-lock.json
       - run: npm ci
+      - name: Install CLI deps (the install tests build the real CLI bundle)
+        run: npm ci --prefix ../packages/cli
       - name: Build (Node typecheck)
         run: npm run build
       - name: Typecheck Worker
