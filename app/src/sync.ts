@@ -36,7 +36,10 @@ const EMPTY_LINE = 'CarryBrain has no facts here yet.';
 const MORE_LINE = /^\(\d+ more facts? (?:is|are) in CarryBrain\.\)$/;
 const FACT_LINE = /^\s*[-*+]\s+\[#(\d+)\]\s+(.*?)(?:\s+\(pinned\))?\s*$/;
 
-export interface SyncFact { id: number; text: string; topic: string; pinned: boolean }
+/** kind, why, project: spec 6.23 (decisions and lessons). Absent from an older server: every fact is a plain fact. */
+export interface SyncFact { id: number; text: string; topic: string; pinned: boolean; kind?: 'fact' | 'decision' | 'lesson'; why?: string; project?: string }
+/** The current focus (spec 6.23), at the top of the block. line: "set by you 28 Nov", or "set 12 Nov, may be out of date". */
+export interface SyncFocus { text: string; line: string; stale?: boolean }
 export interface SyncHandoff { id: number; project: string; text: string; from_agent: string; created_at: string }
 export interface SyncSkill { id?: number; name: string; slug: string; description: string; body: string; version?: number; updated_at?: string; hash?: string }
 export interface BriefPayload {
@@ -45,7 +48,11 @@ export interface BriefPayload {
   handoff?: SyncHandoff | null;
   /** Live skills (phase 3b). Absent from an older server: then skill files are left alone. */
   skills?: SyncSkill[];
+  focus?: SyncFocus | null;
+  /** "Lessons for this project (carrybrain)" when the server found lessons for the repo's project, else "Lessons". */
+  lessons_title?: string;
 }
+type BodyParts = Pick<BriefPayload, 'facts' | 'omitted' | 'handoff' | 'skills' | 'focus' | 'lessons_title'>;
 
 /** Where sync writes skills, relative to the repo root, and its list of the files it wrote. */
 export const SKILLS_DIR = '.claude/skills';
@@ -61,11 +68,32 @@ export function headerLine(at: Date): string {
   return `${HEADER_PREFIX} Updated ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC.`;
 }
 
-/** The block's content under the header line: facts grouped by topic, in the order the server sent them, then skills. */
-export function renderBody(p: Pick<BriefPayload, 'facts' | 'omitted' | 'handoff' | 'skills'>): string {
-  const top = p.handoff ? `${renderHandoff(p.handoff)}\n\n` : '';
+/**
+ * The block's content under the header line, in the brief's order (spec 6.23): the current focus, lessons, decisions,
+ * the open handoff, then facts grouped by topic in the order the server sent them, then skills.
+ */
+export function renderBody(p: BodyParts): string {
+  // Quoted like the handoff, so --pull never reads the focus as a typed fact.
+  const focus = p.focus ? `${HANDOFF_PREFIX}**Current focus:** ${fileLine(p.focus.text)} (${fileLine(p.focus.line)})` : '';
+  const kinds = renderKinds(p);
+  const plain = { ...p, facts: p.facts.filter((f) => !isKind(f)) };
+  const facts = plain.facts.length || !(focus || kinds) ? renderFacts(plain) : moreLine(p.omitted);
   const skills = p.skills?.length ? `\n\n${renderSkillList(p.skills)}` : '';
-  return top + renderFacts(p) + skills;
+  return [focus, kinds, p.handoff ? renderHandoff(p.handoff) : '', facts].filter(Boolean).join('\n\n') + skills;
+}
+
+const moreLine = (n: number) => (n ? `(${n} more ${n === 1 ? 'fact is' : 'facts are'} in CarryBrain.)` : '');
+
+const isKind = (f: SyncFact) => f.kind === 'decision' || f.kind === 'lesson';
+
+/** "## Lessons for this project (x)" and "## Decisions", each fact with its why. */
+function renderKinds(p: BodyParts): string {
+  const lessons = p.facts.filter((f) => f.kind === 'lesson');
+  const decisions = p.facts.filter((f) => f.kind === 'decision');
+  return [
+    lessons.length ? `## ${fileLine(p.lessons_title || 'Lessons')}\n${lessons.map(factLine).join('\n')}` : '',
+    decisions.length ? `## Decisions\n${decisions.map(factLine).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
 }
 
 /** "> In progress (billing-app): Claude Code left off here (29 Nov 14:05 UTC):" then the note, quoted line by line. */
@@ -75,8 +103,10 @@ export function renderHandoff(h: SyncHandoff): string {
     .map((l) => `${HANDOFF_PREFIX}${l}`).join('\n');
 }
 
+/** A fact's text as the block shows it: a decision or lesson with its why in parentheses. */
+const factDisplay = (f: SyncFact) => `${fileLine(f.text)}${f.why ? ` (${f.kind === 'decision' ? 'why: ' : ''}${fileLine(f.why)})` : ''}`;
 /** One fact as it appears in the block (also what --pull compares against). */
-const factLine = (f: SyncFact) => `- [#${f.id}] ${fileLine(f.text)}${f.pinned ? ' (pinned)' : ''}`;
+const factLine = (f: SyncFact) => `- [#${f.id}] ${factDisplay(f)}${f.pinned ? ' (pinned)' : ''}`;
 
 function renderFacts(p: Pick<BriefPayload, 'facts' | 'omitted'>): string {
   if (!p.facts.length) return EMPTY_LINE;
@@ -87,7 +117,7 @@ function renderFacts(p: Pick<BriefPayload, 'facts' | 'omitted'>): string {
     groups.get(topic)!.push(factLine(f));
   }
   const body = [...groups].map(([t, lines]) => `## ${t}\n${lines.join('\n')}`).join('\n\n');
-  const more = p.omitted ? `\n\n(${p.omitted} more ${p.omitted === 1 ? 'fact is' : 'facts are'} in CarryBrain.)` : '';
+  const more = p.omitted ? `\n\n${moreLine(p.omitted)}` : '';
   return body + more;
 }
 
@@ -98,7 +128,7 @@ export function renderSkillList(skills: SyncSkill[]): string {
   return `## Skills\nHow the user does things. Read the SKILL.md when a task matches.\n${lines.join('\n')}`;
 }
 
-export function renderBlock(p: Pick<BriefPayload, 'facts' | 'omitted' | 'handoff' | 'skills'>, at: Date): string {
+export function renderBlock(p: BodyParts, at: Date): string {
   return `${START}\n${headerLine(at)}\n\n${renderBody(p)}\n${END}`;
 }
 
@@ -148,7 +178,7 @@ export interface EditedLine { id: number; text: string; file: string }
  */
 export function userLines(inner: string, p: Pick<BriefPayload, 'facts'>, file: string, defaultTopic?: string): { added: PullCandidate[]; edited: EditedLine[] } {
   const byId = new Map(p.facts.map((f) => [f.id, f]));
-  const known = new Set(p.facts.flatMap((f) => [squash(f.text), squash(fileLine(f.text))]));
+  const known = new Set(p.facts.flatMap((f) => [squash(f.text), squash(fileLine(f.text)), squash(factDisplay(f))]));
   const added: PullCandidate[] = [];
   const edited: EditedLine[] = [];
   let topic = defaultTopic;
@@ -161,7 +191,7 @@ export function userLines(inner: string, p: Pick<BriefPayload, 'facts'>, file: s
     const fact = FACT_LINE.exec(line);
     if (fact) {
       const f = byId.get(Number(fact[1]));
-      if (f && squash(f.text) !== squash(fact[2]) && squash(fileLine(f.text)) !== squash(fact[2])) edited.push({ id: f.id, text: fact[2], file });
+      if (f && squash(f.text) !== squash(fact[2]) && squash(fileLine(f.text)) !== squash(fact[2]) && squash(factDisplay(f)) !== squash(fact[2])) edited.push({ id: f.id, text: fact[2], file });
       continue; // ids not in the brief are stale lines from an older sync
     }
     const text = line.replace(/^[-*+]\s+(?:\[[ xX]\]\s+)?/, '').replace(/^\d+[.)]\s+/, '').trim();

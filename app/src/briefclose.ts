@@ -4,12 +4,13 @@
 import { TOOLS } from './toolnames.js';
 
 export const BRIEF_CLOSING =
-  `As you work: ${TOOLS.save} lasting facts and decisions the user states (not chat details). ` +
+  `As you work: ${TOOLS.save} lasting facts and decisions the user states (not chat details); after choosing between options, ` +
+  `a decision with its why; once a bug or mistake is understood, a lesson. ` +
   `If you stop before the task is done, leave a ${TOOLS.handoff} for the next agent: what is done, the next step, the files.`;
 
 /** Claude Code's PreCompact hook prints this; it becomes an instruction for the compaction summary. */
 export const PRECOMPACT_NOTE =
-  `Before compacting: ${TOOLS.save} any lasting facts and decisions from this session to CarryBrain, and if the task is ` +
+  `Before compacting: ${TOOLS.save} any lasting facts, decisions (with why) and lessons from this session to CarryBrain, and if the task is ` +
   `unfinished, leave a CarryBrain ${TOOLS.handoff} (what is done, the next step, the files). Keep CarryBrain fact ids in the summary.`;
 
 /** For agents that read only when asked (Grok Bot, OpenBot, chat apps): the Connect page's "Copy prompt". */

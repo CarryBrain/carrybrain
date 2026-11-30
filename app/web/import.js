@@ -52,11 +52,11 @@ function pasteView(main) {
     const parsed = parsePaste(ta.value);
     err.textContent = '';
     if (parsed.error) { err.textContent = parsed.error; return; }
-    if (!parsed.items.length) { err.textContent = 'No facts found. Paste lines like "stack: Cloudflare Workers".'; return; }
+    if (!parsed.items.length && !parsed.focus) { err.textContent = 'No facts found. Paste lines like "stack: Cloudflare Workers".'; return; }
     if (parsed.items.length > LIMITS.items) { err.textContent = `That's ${parsed.items.length} facts; one import takes up to ${LIMITS.items}. Paste the rest in a second go.`; return; }
     busy(preview, true);
     try {
-      const result = await api.importPreview({ items: parsed.items });
+      const result = await api.importPreview({ items: parsed.items, ...(parsed.focus ? { focus: parsed.focus } : {}) });
       showPreview(main, { subtitle: `From your paste · ${plural(parsed.lines, 'line')}`, items: parsed.items, skills: [], result, back: () => pasteView(main) });
     } catch (e) { err.textContent = e.message; busy(preview, false, 'Preview'); }
   });
@@ -123,10 +123,15 @@ function filesView(main) {
     refreshKnown();
   }
 
-  const payload = () => ({
-    items: state.files.flatMap((f) => (f.error ? [] : f.items)),
-    skills: state.files.flatMap((f) => (f.error ? [] : f.skills)),
-  });
+  const payload = () => {
+    // A CarryBrain export's "Current focus" (spec 6.23): the first file that has one.
+    const focus = state.files.find((f) => !f.error && f.focus)?.focus;
+    return {
+      items: state.files.flatMap((f) => (f.error ? [] : f.items)),
+      skills: state.files.flatMap((f) => (f.error ? [] : f.skills)),
+      ...(focus ? { focus } : {}),
+    };
+  };
   const tooMuch = (p) => p.items.length > LIMITS.items ? `That's ${p.items.length} facts; one import takes up to ${LIMITS.items}. Remove a file and import it in a second go.`
     : p.skills.length > LIMITS.skills ? `That's ${p.skills.length} skills; one import takes up to ${LIMITS.skills}.`
       : JSON.stringify(p).length > MAX_BODY_CHARS ? 'That is too much text for one import. Remove a file and import it in a second go.' : null;
@@ -135,7 +140,7 @@ function filesView(main) {
   async function refreshKnown() {
     const p = payload();
     const key = JSON.stringify(p);
-    if (!p.items.length && !p.skills.length || tooMuch(p)) { state.known = null; paint(); return; }
+    if (!p.items.length && !p.skills.length && !p.focus || tooMuch(p)) { state.known = null; paint(); return; }
     if (state.known?.key === key) return;
     state.known = { key, result: null };
     try {
@@ -166,7 +171,7 @@ function filesView(main) {
         }, icon('x', 18)));
     }));
     list.hidden = !state.files.length;
-    const n = p.items.length + p.skills.length;
+    const n = p.items.length + p.skills.length + (p.focus ? 1 : 0);
     const label = n ? `Preview ${plural(n, 'item')}` : 'Preview';
     preview.replaceChildren(label);
     preview.disabled = !n;
@@ -218,20 +223,24 @@ function showPreview(main, ctx) {
 
   const sel = new Set(fresh.map((v) => v.i));
   const skillSel = new Set();
+  // An imported "Current focus" (spec 6.23): ticked when it is new, and saved as the focus.
+  // One that reads like an instruction is not ticked: if ticked, it waits in "needs a look" (the server holds it).
+  const focus = result.focus?.status === 'saved' || result.focus?.status === 'held' ? result.focus : null;
+  let focusOn = focus?.status === 'saved';
   const save = h('button', { type: 'button', class: 'btn btn-main' });
   const err = h('p', { class: 'field-error', role: 'alert' });
 
   const label = () => {
     const nf = sel.size;
     const ns = skillSel.size;
-    if (!nf && !ns) return known.length || look.length ? 'Save' : 'Nothing to save';
+    if (!nf && !ns) return known.length || look.length || focusOn ? 'Save' : 'Nothing to save';
     if (!ns) return `Save ${plural(nf, 'fact')}`;
     if (!nf) return `Save ${plural(ns, 'skill')}`;
     return `Save ${plural(nf, 'fact')} and ${plural(ns, 'skill')}`;
   };
   const paintSave = () => {
     save.replaceChildren(label());
-    save.disabled = !sel.size && !skillSel.size && !known.length && !look.length;
+    save.disabled = !sel.size && !skillSel.size && !known.length && !look.length && !focusOn;
   };
 
   const check = (id, checked, onchange, ...children) => h('li', {},
@@ -241,9 +250,12 @@ function showPreview(main, ctx) {
     h('ul', { class: 'pv-list' }, list),
     after ? h('p', { class: 'fineprint pv-after' }, after) : null) : null);
   const topicOf = (v) => h('span', { class: 'pv-topic' }, ` — ${v.topic}`);
+  const kindOf = (v) => (v.kind === 'decision' || v.kind === 'lesson' ? badge(v.kind === 'decision' ? 'Decision' : 'Lesson') : null);
 
   const groups = [
-    group('New', fresh.length, 'pv-new', fresh.map((v) => check(`pv-${v.i}`, true, (e) => { if (e.currentTarget.checked) sel.add(v.i); else sel.delete(v.i); paintSave(); }, v.text, topicOf(v)))),
+    focus ? group('Current focus', 1, 'pv-focus', [check('pv-focus', focusOn, (e) => { focusOn = e.currentTarget.checked; paintSave(); }, focus.text,
+      focus.status === 'held' ? [badge('Reads like an instruction: it will wait', 'pv-badge-held'), h('span', { class: 'pv-why' }, focus.reason)] : h('span', { class: 'pv-topic' }, ' — replaces your current focus'))]) : null,
+    group('New', fresh.length, 'pv-new', fresh.map((v) => check(`pv-${v.i}`, true, (e) => { if (e.currentTarget.checked) sel.add(v.i); else sel.delete(v.i); paintSave(); }, v.text, topicOf(v), kindOf(v)))),
     group('Already known', known.length + skillsKnown.length, 'pv-known', [
       ...known.map((v) => h('li', { class: 'pv-row' }, h('span', { class: 'pv-text' },
         v.text, h('span', { class: 'pv-topic' }, v.duplicate_of.status === 'held' ? ' — already waits for your OK' : ' — will add as a source')))),
@@ -269,10 +281,11 @@ function showPreview(main, ctx) {
 
   save.addEventListener('click', async () => {
     err.textContent = '';
-    const pick = (v) => ({ text: v.text, topic: v.topic });
+    const pick = (v) => ({ text: v.text, topic: v.topic, ...(v.kind ? { kind: v.kind } : {}), ...(v.why ? { why: v.why } : {}), ...(v.project ? { project: v.project } : {}) });
     const body = {
       items: [...fresh.filter((v) => sel.has(v.i)), ...known, ...look].map(pick),
       skills: pickable.filter((s) => skillSel.has(s.i)).map((s) => ctx.skills[s.i]),
+      ...(focus && focusOn ? { focus: focus.text } : {}),
     };
     save.disabled = true;
     save.replaceChildren(h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Saving…');

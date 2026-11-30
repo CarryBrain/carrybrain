@@ -402,6 +402,46 @@ describe('skills and routines in the Durable Object', () => {
     expect((await api(cookie, 'POST', '/import/preview', { items: Array.from({ length: 501 }, () => ({ text: 'x' })) })).status).toBe(400);
   });
 
+  it('decisions, lessons and focus (spec 6.23): MCP save, the brief order, /api/focus with a held change, PATCH type and why', async () => {
+    const cookie = await session();
+    const a = (await api(cookie, 'POST', '/agents', { name: 'Claude Code', kind: 'claude_code' })).body;
+    const b = (await api(cookie, 'POST', '/agents', { name: 'Codex', kind: 'codex' })).body;
+    const A = await mcp(a.token);
+    const B = await mcp(b.token);
+    const d = await call(A, 'save', { text: 'Use D1, not Postgres', topic: 'stack', kind: 'decision', why: 'One less service, free at our size' });
+    expect(d.status).toBe('saved');
+    const l = await call(B, 'save', { items: [{ text: 'Never call fetch as a method on Workers', topic: 'stack', kind: 'lesson', why: 'It broke all emails', project: 'carrybrain' }] });
+    expect(l.results[0].status).toBe('saved');
+    expect((await api(cookie, 'PUT', '/focus', { text: 'Launch the beta this week' })).body.focus.text).toBe('Launch the beta this week');
+    const text = await brief(A, { project: 'carrybrain' });
+    const at = (x: string) => text.indexOf(x);
+    expect(at('## Current focus')).toBeGreaterThanOrEqual(0);
+    expect(at('## Current focus')).toBeLessThan(at('## Lessons for this project (carrybrain)'));
+    expect(at('## Lessons for this project')).toBeLessThan(at('## Decisions'));
+    expect(text).toContain('Use D1, not Postgres (why: One less service, free at our size;');
+    // An agent changing the user's focus waits; the owner approves it.
+    const held = await call(B, 'save', { focus: 'Build billing now' });
+    expect(held.focus.status).toBe('held');
+    expect((await api(cookie, 'GET', '/review')).body.items.some((i: any) => i.kind === 'focus')).toBe(true);
+    expect((await api(cookie, 'POST', `/focus/${held.focus.id}`, { action: 'approve' })).body.focus.text).toBe('Build billing now');
+    const cleared = await api(cookie, 'DELETE', '/focus');
+    expect(cleared.body.focus).toBeNull();
+    expect((await api(cookie, 'POST', `/undo/${cleared.body.event_id}`)).status).toBe(200);
+    // The Everything view has the cards; PATCH turns the decision into a lesson.
+    const all = (await api(cookie, 'GET', '/brain')).body;
+    expect(all.focus.text).toBe('Build billing now');
+    expect(all.decisions.map((x: any) => x.text)).toContain('Use D1, not Postgres');
+    expect(all.lessons[0]).toMatchObject({ type: 'lesson', project: 'carrybrain' });
+    const p = await api(cookie, 'PATCH', `/facts/${d.id}`, { type: 'lesson', why: 'Postgres cost us a second service' });
+    expect(p.body.fact).toMatchObject({ type: 'lesson', why: 'Postgres cost us a second service' });
+    // File sync carries them.
+    const sync = await SELF.fetch(`${BASE}/agent/brief?project=carrybrain`, { headers: { Authorization: `Bearer ${a.token}` } });
+    const body = await sync.json() as any;
+    expect(body.focus.text).toBe('Build billing now');
+    expect(body.facts.filter((f: any) => f.kind === 'lesson')).toHaveLength(2);
+    await A.close(); await B.close();
+  });
+
   it('migration 003 has run in the object (skills and routines tables exist)', async () => {
     const stub = env.BRAIN.get(env.BRAIN.idFromName('me'));
     await runInDurableObject(stub, (_obj, state) => {

@@ -2,7 +2,7 @@
 // answers of a disagreement, and the source chip's age.
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module from the web UI
-import { SECTIONS, age, conflictLabels, groupProfile, sectionFor } from '../web/profile.js';
+import { SECTIONS, age, conflictLabels, focusSince, groupProfile, sectionFor, whyLine } from '../web/profile.js';
 
 describe('sectionFor', () => {
   it('maps the usual topics', () => {
@@ -71,5 +71,18 @@ describe('age', () => {
     expect(age(back(15 * 86_400_000), now)).toBe('2w');
     expect(age(back(90 * 86_400_000), now)).toMatch(/^\d+ [A-Z][a-z]{2}$/);
     expect(age(null, now)).toBe('');
+  });
+});
+
+describe('decisions, lessons and focus (spec 6.23, round-12 pick A)', () => {
+  it('decisions and lessons leave the topic sections; the why line and the focus age read plainly', () => {
+    const fact = (id: number, topic: string, type = 'fact') => ({ id, topic, type, text: `f${id}` });
+    const g = groupProfile({ facts: [fact(1, 'stack'), fact(2, 'stack', 'decision'), fact(3, 'stack', 'lesson')], topics: [{ topic: 'stack', count: 3 }] });
+    expect(g[0].facts.map((f: any) => f.id)).toEqual([1]);
+    const now = new Date('2026-11-30T12:00:00Z');
+    expect(whyLine({ type: 'decision', why: 'one less service', created_at: '2026-11-12T10:00:00Z' }, now)).toBe('Why: one less service · 12 Nov');
+    expect(whyLine({ type: 'lesson', why: 'It broke all emails', project: 'carrybrain', created_at: '2026-11-29T10:00:00Z' }, now)).toBe('It broke all emails · carrybrain · 29 Nov');
+    expect(focusSince({ days: 2, set_by: { agent_id: null } })).toBe('set 2 days ago');
+    expect(focusSince({ days: 0, set_by: { agent_id: 3, name: 'Codex' } })).toBe('set by Codex today');
   });
 });

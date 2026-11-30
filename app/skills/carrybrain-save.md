@@ -1,6 +1,6 @@
 ---
 name: carrybrain-save
-description: Use CarryBrain, the user's shared memory across all their agents. Read the brief at the start of every session, and save lasting facts when the user says "remember", "from now on", "we decided", "I prefer", "always/never", or states a preference, decision or project fact. Also use when the user says "move my memory to CarryBrain".
+description: Use CarryBrain, the user's shared memory across all their agents. Read the brief at the start of every session, and save lasting facts when the user says "remember", "from now on", "we decided", "I prefer", "always/never", or states a preference, decision or project fact. Save a decision (with why) after choosing between options, and a lesson once a bug or mistake is understood. Also use when the user says "move my memory to CarryBrain".
 ---
 
 # CarryBrain: save what lasts
@@ -46,6 +46,13 @@ Read the result:
 - **similar:** if one of the similar facts is an older version of what you're saving, save again with `replaces_id` set to its id instead of adding a near-duplicate.
 
 When you act on a fact from the brief, call `save` with `confirm: [<id>]` so it stays fresh.
+
+## Decisions, lessons and the current focus
+
+- **Decision:** right after you and the user choose between options, save it with `kind: "decision"` and `why` (the reason, and the options rejected): `save { text: "Use D1, not Postgres", topic: "stack", kind: "decision", why: "One less service, free at our size. Rejected Postgres on Neon." }`. The next agent then won't re-argue or undo it; changing a decision waits for the user.
+- **Lesson:** once a bug or mistake is understood, save the gotcha with `kind: "lesson"`, `why` (what it broke) and, when it only applies to one repo, `project` (the repo folder name): `save { text: "Never call fetch as a method on Workers", topic: "stack", kind: "lesson", why: "It broke all emails", project: "carrybrain" }`.
+- **Current focus:** when the user says what they are working toward now ("launch the beta this week, billing comes later"), `save { focus: "Launch the beta this week. Billing comes later, don't build it." }`. `focus: ""` clears it. Changing a focus the user set waits for their OK.
+- The brief opens with the focus, the lessons for this project and the decisions. Follow them; ask the user before going against one. A focus "may be out of date" after 14 days: ask whether it still holds.
 
 ## Move my memory
 

@@ -39,6 +39,29 @@ export function sectionFor(topic) {
   return 'other';
 }
 
+/** The focus is "stale" after this many days (the server says so too: focus.stale). */
+export const FOCUS_STALE_DAYS = 14;
+
+/** "set today", "set yesterday", "set 2 days ago"; "set by Claude Code 2 days ago" when an agent set it. */
+export function focusSince(focus) {
+  if (!focus) return '';
+  const d = Number(focus.days ?? 0);
+  const when = d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
+  const by = focus.set_by?.agent_id ? `by ${focus.set_by.name} ` : '';
+  return `set ${by}${when}`;
+}
+
+/** "Decision" or "Lesson" (null for a plain fact). */
+export const kindLabel = (type) => (type === 'decision' ? 'Decision' : type === 'lesson' ? 'Lesson' : null);
+
+/** The grey line under a decision or lesson: "Why: one less service · 12 Nov" (a lesson: "It broke all emails · 30 Nov"). */
+export function whyLine(f, now = new Date()) {
+  const date = shortDate(f.created_at, now);
+  if (!f.why) return f.project ? `${f.project} · ${date}` : date;
+  const why = f.type === 'lesson' ? f.why : `Why: ${f.why}`;
+  return `${why}${f.project ? ` · ${f.project}` : ''} · ${date}`;
+}
+
 /**
  * Everything's data (each topic's first facts, and every topic's count) as sections: only those with facts, in
  * SECTIONS order, each with its topics in the server's order and their facts.
@@ -46,6 +69,8 @@ export function sectionFor(topic) {
 export function groupProfile(data) {
   const byTopic = new Map();
   for (const f of data.facts ?? []) {
+    // Decisions and lessons have their own cards (spec 6.23); they still count in their topic.
+    if (f.type === 'decision' || f.type === 'lesson') continue;
     if (!byTopic.has(f.topic)) byTopic.set(f.topic, []);
     byTopic.get(f.topic).push(f);
   }

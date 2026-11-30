@@ -485,9 +485,17 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
     }
     if ((m = path.match(/^\/facts\/(\d+)$/))) {
       if (method === 'GET') return json(200, brain.factDetail(id(m)));
-      if (method === 'PATCH') return json(200, brain.editFact(id(m), pick(body, ['text', 'topic', 'pinned', 'status'])));
+      if (method === 'PATCH') return json(200, brain.editFact(id(m), pick(body, ['text', 'topic', 'pinned', 'status', 'type', 'why', 'project'])));
     }
     if ((m = path.match(/^\/facts\/(\d+)\/restore$/)) && method === 'POST') return json(200, brain.restore(id(m)));
+
+    // The current focus (spec 6.23): the owner sets or clears it; agents' changes that wait are approved or dismissed.
+    if (path === '/focus') {
+      if (method === 'GET') return json(200, brain.focusState());
+      if (method === 'PUT') return json(200, brain.setFocusByUser(body.text));
+      if (method === 'DELETE') return json(200, brain.clearFocusByUser());
+    }
+    if ((m = path.match(/^\/focus\/(\d+)$/)) && method === 'POST') return json(200, brain.focusAction(id(m), String(body.action ?? '')));
 
     // Review ("needs a look")
     if (path === '/review' && method === 'GET') return json(200, brain.reviewList());

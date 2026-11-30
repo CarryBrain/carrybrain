@@ -55,6 +55,8 @@ const PATHS = {
   import: '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/>',
   bolt: '<path d="M13 3 4.5 13.5H11l-1 7.5 8.5-10.5H12z"/>',
   alert: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4.5"/><path d="M12 17.5h.01"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  decision: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/>',
 };
 
 export function icon(name, size = 18) {

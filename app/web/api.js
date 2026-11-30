@@ -115,6 +115,11 @@ export const api = {
   editFact: (id, patch) => request('PATCH', `/facts/${id}`, patch),
   restore: (id) => request('POST', `/facts/${id}/restore`),
 
+  // The current focus (spec 6.23): set or clear it; approve or dismiss an agent's change that waits.
+  setFocus: (text) => request('PUT', '/focus', { text }),
+  clearFocus: () => request('DELETE', '/focus'),
+  focusAction: (id, action) => request('POST', `/focus/${id}`, { action }),
+
   review: () => request('GET', '/review'),
   decide: (id, action, opts = {}) => request('POST', `/review/${id}`, { action, ...opts }),
 

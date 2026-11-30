@@ -104,3 +104,9 @@ export function stamp(iso: string): string {
   const t = new Date(iso);
   return `${t.getUTCDate()} ${MONTH_NAMES[t.getUTCMonth()]} ${t.toISOString().slice(11, 16)} UTC`;
 }
+
+/** "12 Nov" (UTC): the date on a decision or lesson in the brief. */
+export function dayMonth(iso: string): string {
+  const t = new Date(iso);
+  return `${t.getUTCDate()} ${MONTH_NAMES[t.getUTCMonth()]}`;
+}

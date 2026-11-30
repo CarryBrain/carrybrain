@@ -4,7 +4,7 @@ import { api } from './api.js';
 import { rerender, setNeedsALook } from './app.js';
 import { isEmpty, readFlag, renderFirstRun, showFirstRun } from './firstrun.js';
 import { LIVE_POLL_MS, NEW_FOR_MS, newlySaved, paintLive } from './live.js';
-import { age, conflictLabels, groupProfile } from './profile.js';
+import { age, conflictLabels, focusSince, groupProfile, kindLabel, whyLine } from './profile.js';
 import {
   ago, day, errorBox, h, icon, loading, mark, monthYear, plural, shortDate, sourceKindLabel, toast, topicLabel,
 } from './ui.js';
@@ -47,6 +47,8 @@ export async function renderBrain(main, { rest }) {
   const progress = h('div', { class: 'progress-slot' });
   const bar = h('div', { class: 'needs-slot' });
   const conflictSlot = h('div', { class: 'conflict-slot' });
+  // Spec 6.23 (round-12 pick A): the current focus, right under the title on the profile.
+  const focusSlot = h('div', { class: 'focus-slot' });
   const title = h('h1', { class: `brain-title${topic ? '' : ' brain-title-profile'}`, tabindex: '-1' }, topic ? topicLabel(topic) : PROFILE_TITLE);
   const search = h('input', {
     type: 'search', class: 'search-input', placeholder: 'Search…', 'aria-label': 'Search what your brain knows',
@@ -65,6 +67,7 @@ export async function renderBrain(main, { rest }) {
       h('div', { class: 'brain-head' },
         Object.assign(title, { id: 'brain-title' }),
         h('label', { class: 'search' }, icon('search'), search)),
+      focusSlot,
       conflictSlot,
       list)),
   drawerRoot);
@@ -139,7 +142,9 @@ export async function renderBrain(main, { rest }) {
     const openFact = (fact, row) => openDetail(drawerRoot, fact.id, row, reload);
     const profile = !topic && !state.q;
     paintConflicts(conflictSlot, profile ? conflicts : [], reload, () => { state.reviewOpen = true; state.reviewIndex = 0; state.focus = 'review'; paintBar(bar, current.needs_a_look, reload); bar.scrollIntoView?.({ block: 'nearest' }); });
-    if (profile && current.facts.length) paintProfile(list, current, openFact);
+    if (profile && (current.facts.length || current.focus)) focusSlot.replaceChildren(focusStrip(current.focus ?? null, reload));
+    else focusSlot.replaceChildren();
+    if (profile && (current.facts.length || current.focus)) paintProfile(list, current, openFact);
     else {
       const shown = state.q && found ? { ...current, facts: found } : current;
       paintList(list, shown, topic, openFact, loadMore);
@@ -278,8 +283,10 @@ function factRow(f, open) {
   },
   mark(f.source.agent_kind, who),
   h('span', { class: 'fact-body' },
-    h('span', { class: 'fact-text' }, f.text, isNew ? h('span', { class: 'tag-new' }, 'New') : null, f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
+    h('span', { class: 'fact-text' }, kindLabel(f.type) ? h('span', { class: `chip chip-sm chip-kind chip-${f.type}` }, kindLabel(f.type)) : null,
+      f.text, isNew ? h('span', { class: 'tag-new' }, 'New') : null, f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
       f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
+    kindLabel(f.type) && (f.why || f.project) ? h('span', { class: 'fact-changed' }, whyLine(f)) : null,
     f.changed_from ? h('span', { class: 'fact-changed' }, `changed from ${f.changed_from.text}`) : null),
   h('span', { class: 'fact-meta' }, `${who}${more} · ${day(f.created_at)}`));
   row.addEventListener('click', () => open(f, row));
@@ -288,10 +295,16 @@ function factRow(f, open) {
 
 // ---------------------------------------------------------------- profile (round-11 pick 3B)
 
-/** The default view: Who you are, How you work, Projects, Stack, Rules and Other, each fact with its source chip. */
+/**
+ * The default view (under the focus strip): Decisions and Lessons (spec 6.23, round-12 pick A), then Who you
+ * are, How you work, Projects, Stack, Rules and Other, each fact with its source chip.
+ */
 function paintProfile(el, data, open) {
   const sections = groupProfile(data);
-  el.replaceChildren(h('div', { class: 'profile' }, sections.map((s) => {
+  el.replaceChildren(h('div', { class: 'profile' },
+    kindCard('decisions', 'Decisions', 'decision', data.decisions, data.decisions_count, open),
+    kindCard('lessons', 'Lessons', 'alert', data.lessons, data.lessons_count, open),
+    sections.map((s) => {
     const facts = s.facts.slice(0, SECTION_FACTS);
     const hidden = s.total - facts.length;
     return h('section', { class: `profile-card profile-${s.key}`, 'aria-labelledby': `profile-${s.key}` },
@@ -301,6 +314,97 @@ function paintProfile(el, data, open) {
       h('p', { class: 'profile-topics' }, hidden > 0 ? `${hidden} more in ` : 'In ',
         s.topics.map((t, i) => [i ? ', ' : '', h('a', { href: `#/brain/${encodeURIComponent(t.topic)}` }, `${topicLabel(t.topic)} (${t.count})`)])));
   })));
+}
+
+/**
+ * "Current focus: Launch the beta this week. … Edit · Clear · set 2 days ago" (round-12 pick A). Edit is inline; after
+ * 14 days the strip turns stale and asks to update or clear it. With no focus: a quiet "Set focus".
+ */
+function focusStrip(focus, reload) {
+  const strip = h('section', { class: 'focus-strip', 'aria-label': 'Current focus' });
+  const act = async (btn, fn, message) => {
+    btn.disabled = true;
+    try {
+      const r = await fn();
+      if (r.event_id) toast(message, { eventId: r.event_id, onUndone: reload });
+      await reload();
+    } catch (e) { toast(e.message, { error: true }); btn.disabled = false; }
+  };
+  const show = () => {
+    strip.className = `focus-strip${focus?.stale ? ' is-stale' : ''}${focus ? '' : ' is-empty'}`;
+    if (!focus) {
+      strip.replaceChildren(icon('target', 24),
+        h('p', { class: 'focus-text' }, h('strong', {}, 'Current focus: '), h('span', { class: 'muted' }, 'none. One or two lines on what you work toward now, read by every agent.')),
+        h('div', { class: 'focus-actions' }, h('button', { type: 'button', class: 'link-btn focus-link', onclick: edit }, 'Set focus')));
+      return;
+    }
+    const clear = h('button', { type: 'button', class: 'link-btn focus-link focus-clear', onclick: () => act(clear, () => api.clearFocus(), 'Focus cleared. Agents no longer see it.') }, 'Clear');
+    strip.replaceChildren(...[icon('target', 24),
+      h('p', { class: 'focus-text' }, h('strong', {}, 'Current focus: '), focus.text),
+      h('div', { class: 'focus-actions' },
+        h('button', { type: 'button', class: 'link-btn focus-link', onclick: edit }, focus.stale ? 'Update' : 'Edit'),
+        clear,
+        h('span', { class: 'focus-since', title: new Date(focus.created_at).toLocaleString() }, focusSince(focus))),
+      focus.stale ? h('p', { class: 'focus-stale' }, icon('alert', 16), `Set ${focus.days} days ago, so agents are told it may be out of date. Still your focus? Update or clear it.`) : null].filter(Boolean));
+  };
+  const edit = () => {
+    const ta = h('textarea', { class: 'editor focus-editor', rows: 2, maxlength: 300, 'aria-label': 'Current focus', placeholder: 'Launch the beta this week. Billing comes later, don\'t build it.' });
+    ta.value = focus?.text ?? '';
+    const save = h('button', {
+      type: 'button', class: 'btn btn-main btn-sm',
+      onclick: () => act(save, () => (ta.value.trim() ? api.setFocus(ta.value) : api.clearFocus()), ta.value.trim() ? 'Focus saved. Every agent reads it first.' : 'Focus cleared.'),
+    }, 'Save');
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save.click(); }
+      if (e.key === 'Escape') { e.stopPropagation(); show(); }
+    });
+    strip.className = 'focus-strip is-editing';
+    strip.replaceChildren(icon('target', 24),
+      h('div', { class: 'focus-edit' }, h('label', { class: 'focus-label' }, h('strong', {}, 'Current focus'), ta),
+        h('div', { class: 'focus-edit-actions' }, save, h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: show }, 'Cancel'),
+          h('span', { class: 'fineprint' }, 'One or two lines. Every agent reads it at the start of a session.'))));
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  };
+  show();
+  return strip;
+}
+
+/** The Decisions or Lessons card: each with its why and date, and its source chip. Nothing when there are none. */
+function kindCard(key, title, iconName, items, count, open) {
+  if (!items?.length) return null;
+  let expanded = false;
+  const list = h('ul', { class: 'profile-list' });
+  const foot = h('p', { class: 'profile-topics' });
+  const paintItems = () => {
+    const shown = expanded ? items : items.slice(0, SECTION_FACTS);
+    list.replaceChildren(...shown.map((f) => h('li', {}, kindFact(f, open))));
+    const more = items.length - shown.length;
+    const beyond = Math.max(0, (count ?? items.length) - items.length);
+    foot.replaceChildren(
+      more > 0 ? h('button', { type: 'button', class: 'link-btn', onclick: () => { expanded = true; paintItems(); } }, `Show ${more} more`) : null,
+      beyond > 0 ? `${more > 0 ? ' · ' : ''}${beyond} older: search to find them` : null);
+    foot.hidden = !more && !beyond;
+  };
+  paintItems();
+  return h('section', { class: `profile-card profile-${key}`, 'aria-labelledby': `profile-${key}` },
+    h('h2', { class: 'profile-title', id: `profile-${key}` }, icon(iconName, 24), title), list, foot);
+}
+
+function kindFact(f, open) {
+  const who = f.source.agent_name ?? 'Unknown agent';
+  const isNew = (fresh.get(f.id) ?? 0) > Date.now();
+  const more = f.sources_count > 1 ? ` +${f.sources_count - 1}` : '';
+  const row = h('button', { type: 'button', class: `profile-fact kind-fact${isNew ? ' is-new' : ''}`, title: f.source.excerpt ? `“${f.source.excerpt}”` : null },
+    h('span', { class: 'profile-body' },
+      h('span', { class: 'kind-text' }, f.text, isNew ? h('span', { class: 'tag-new' }, 'New') : null,
+        f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
+        f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
+      h('span', { class: 'kind-why' }, whyLine(f)),
+      h('span', { class: 'source-chip' }, mark(f.source.agent_kind ?? (f.source.agent_id === null ? 'user' : null), who, 'xs'),
+        `${who}${more} · ${age(f.created_at)}`)));
+  row.addEventListener('click', () => open(f, row));
+  return row;
 }
 
 function profileFact(f, open) {
@@ -444,6 +548,7 @@ async function loadReview(body, reload) {
   if (item.kind === 'skill') view = heldSkillView(item, reload);
   else if (item.kind === 'routine') view = heldRoutineView(item, reload);
   else if (item.kind === 'handoff') view = heldHandoffView(item, reload);
+  else if (item.kind === 'focus') view = heldFocusView(item, reload);
   else if (item.kind === 'stale') view = staleView(item, decide);
   else if (item.kind === 'forget') view = forgetView(item, decide);
   else if (item.conflict) view = conflictView(item, decide);
@@ -586,6 +691,33 @@ function heldHandoffView(item, reload) {
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => act('approve', 'Approved. The next agent picks it up.') }, 'Approve anyway')));
 }
 
+/** An agent's change to the focus the user (or another agent) set, or a text that reads like an instruction. */
+function heldFocusView(item, reload) {
+  const f = item.focus;
+  const act = async (action, message) => {
+    try {
+      const r = await api.focusAction(f.id, action);
+      toast(message, { eventId: r.event_id, onUndone: reload });
+      state.reviewIndex = 0;
+      state.focus = 'review';
+      reload();
+    } catch (e) { toast(e.message, { error: true }); }
+  };
+  const clearing = f.action === 'clear';
+  const now = f.replaces && !clearing ? h('p', { class: 'review-meta' }, `Now: “${f.replaces.text}”`) : null;
+  return h('div', { class: 'review review-held' },
+    h('div', { class: 'review-card' },
+      h('p', { class: 'review-flag', title: f.flag_reason ?? null }, h('span', { class: 'chip' }, clearing ? 'Clear focus?' : 'New focus?'),
+        h('span', {}, clearing ? `${f.set_by.name} asked to clear your focus` : /Would change the focus/.test(f.flag_reason ?? '') && !/Reads like/.test(f.flag_reason ?? '')
+          ? `${f.set_by.name} wants to change the current focus` : plainReason(f.flag_reason))),
+      h('p', { class: 'review-text review-text-sm' }, f.text),
+      now,
+      h('p', { class: 'review-meta' }, `From ${f.set_by.name} · ${day(f.created_at)}`)),
+    h('div', { class: 'review-actions' },
+      h('button', { type: 'button', class: 'btn btn-main', onclick: () => act('dismiss', clearing ? 'Kept your focus.' : 'Dismissed. Agents keep the current focus.') }, clearing ? 'Keep it' : 'Dismiss'),
+      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => act('approve', clearing ? 'Focus cleared.' : 'Approved. Every agent reads the new focus.') }, clearing ? 'Clear it' : 'Approve')));
+}
+
 /** A skill from an agent (always held): name, "use when" and the steps. Dismiss is the safe default. */
 function heldSkillView(item, reload) {
   const sk = item.skill;
@@ -707,6 +839,10 @@ async function openDetail(root, id, trigger, reload) {
   const refresh = async (newId = f.id) => { await reload(); if (drawerEl) openDetail(root, newId, null, reload); };
 
   const title = h('h2', { class: 'detail-title', id: 'detail-title' }, f.text);
+  // Spec 6.23: a decision's why (a lesson's "what it broke") and the project it belongs to, under the title.
+  const whyView = f.why || f.project ? h('p', { class: 'detail-why' },
+    f.why ? [h('strong', {}, f.type === 'lesson' ? 'What it broke: ' : 'Why: '), f.why] : null,
+    f.project ? h('span', { class: 'muted' }, `${f.why ? ' · ' : ''}Project: ${f.project}`) : null) : null;
   const status = f.status !== 'live' ? h('span', { class: `status status-${f.status}` }, f.status) : null;
 
   const sources = h('ul', { class: 'said-by' }, d.sources.map((s) =>
@@ -763,9 +899,34 @@ async function openDetail(root, id, trigger, reload) {
     ta.classList.add('editor-title');
     ta.setAttribute('aria-labelledby', 'detail-title-label');
     title.replaceWith(ta);
+    // Kind (fact, decision, lesson), why and project: changing any of them is a new version, like the text.
+    let kind = f.type ?? 'fact';
+    const whyTa = h('textarea', { class: 'editor editor-why', rows: 2, maxlength: 300, id: 'detail-why-edit' });
+    whyTa.value = f.why ?? '';
+    const proj = h('input', { type: 'text', class: 'text-input detail-project', maxlength: 80, id: 'detail-project-edit', placeholder: 'All projects', autocomplete: 'off' });
+    proj.value = f.project ?? '';
+    const whyLabel = h('label', { class: 'detail-label', for: 'detail-why-edit' });
+    const kindFields = h('div', { class: 'kind-fields' }, whyLabel, whyTa, h('label', { class: 'detail-label', for: 'detail-project-edit' }, 'Project (repo)'), proj);
+    const opts = ['fact', 'decision', 'lesson'].map((k) => h('button', {
+      type: 'button', class: 'kind-opt', role: 'radio', 'aria-checked': String(k === kind), 'data-kind': k,
+      onclick: () => { kind = k; syncKind(); },
+    }, k === 'fact' ? 'Fact' : kindLabel(k)));
+    const syncKind = () => {
+      for (const b of opts) b.setAttribute('aria-checked', String(b.dataset.kind === kind));
+      kindFields.hidden = kind === 'fact';
+      whyLabel.textContent = kind === 'lesson' ? 'What it broke' : 'Why';
+      whyTa.placeholder = kind === 'lesson' ? 'It broke all emails' : 'One less service, free at our size. Rejected Postgres.';
+    };
+    const kindEdit = h('div', { class: 'detail-kind-edit' },
+      h('p', { class: 'detail-label', id: 'detail-kind-label' }, 'Kind'),
+      h('div', { class: 'kind-pick', role: 'radiogroup', 'aria-labelledby': 'detail-kind-label' }, opts),
+      kindFields);
+    syncKind();
+    ta.after(kindEdit);
+    whyView?.remove();
     const save = async () => {
       try {
-        const r = await api.editFact(f.id, { text: ta.value });
+        const r = await api.editFact(f.id, { text: ta.value, type: kind, why: kind === 'fact' ? null : whyTa.value, project: kind === 'fact' ? (f.project ?? null) : proj.value });
         toast('Saved. Every agent sees the new version.', { eventId: r.event_id, onUndone: () => refresh(f.id) });
         refresh(r.fact.id);
       } catch (e) { toast(e.message, { error: true }); }
@@ -773,7 +934,7 @@ async function openDetail(root, id, trigger, reload) {
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(); });
     footer.replaceChildren(
       h('button', { type: 'button', class: 'btn btn-main btn-sm', onclick: save }, 'Save'),
-      h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: () => { ta.replaceWith(title); normalFooter(); title.focus?.(); } }, 'Cancel'));
+      h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: () => { kindEdit.remove(); ta.replaceWith(title); if (whyView) title.after(whyView); normalFooter(); title.focus?.(); } }, 'Cancel'));
     ta.focus();
     ta.setSelectionRange(ta.value.length, ta.value.length);
   }
@@ -783,8 +944,10 @@ async function openDetail(root, id, trigger, reload) {
     h('div', { class: 'drawer-body' },
       h('p', { class: 'detail-topic', id: 'detail-title-label' },
         h('a', { href: `#/brain/${encodeURIComponent(f.topic)}`, onclick: closeDrawer }, topicLabel(f.topic)),
+        kindLabel(f.type) ? h('span', { class: `chip chip-sm chip-kind chip-${f.type}` }, kindLabel(f.type)) : null,
         f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null, status),
       title,
+      whyView,
       f.changed_from ? h('p', { class: 'fact-changed' }, `changed from ${f.changed_from.text}`) : null,
       h('h3', { class: 'detail-label' }, 'Said by'),
       sources,

@@ -27,6 +27,23 @@ export function cleanTopic(t) {
 
 const squash = (s) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
+// A CarryBrain Markdown export (Brain.exportMarkdown) read back: the "— Claude Code, 2026-11-28" after each line is
+// where it came from, not part of the fact; "Decision: … Why: …" and "Lesson (repo): …" are a decision or a lesson
+// (spec 6.23); "## Current focus" is the focus, not a fact.
+const ATTRIBUTION = /\s+—\s+[^—]{1,80},\s+\d{4}-\d{2}-\d{2}(?:,\s+said by \d+ sources)?$/;
+const KIND_LINE = /^(decision|lesson)(?:\s+\(([^)]{1,80})\))?\s*:\s+(\S.*)$/i;
+const FOCUS_TOPIC = 'current focus';
+
+/** { text, kind?, why?, project? } from one line. */
+export function readKind(line) {
+  const exported = ATTRIBUTION.test(line);
+  const text = exported ? line.replace(ATTRIBUTION, '').replace(/\s+\(pinned\)$/, '') : line;
+  const m = KIND_LINE.exec(text);
+  if (!m) return { text };
+  const why = /^(.*?\S)\.?\s+Why:\s+(\S.*)$/.exec(m[3]);
+  return { text: why ? why[1] : m[3], kind: m[1].toLowerCase(), ...(why ? { why: why[2] } : {}), ...(m[2] ? { project: m[2].trim() } : {}) };
+}
+
 /** Bold and italic markers, a checkbox, trailing hard breaks. Inline code and links stay as written. */
 function tidy(s) {
   return s.replace(/^\[[ xX]\]\s+/, '').replace(/\*\*|__/g, '').replace(/(^|\s)[*_](\S[^*_]*\S|\S)[*_](?=\s|[.,;:!?]|$)/g, '$1$2')
@@ -126,23 +143,34 @@ export function parseMarkdown(text, { paste = false, defaultTopic = 'general' } 
       if (/:$/.test(text) && next?.bullet && next.indent > e.indent) { stack.push({ indent: e.indent, prefix: text }); continue; }
     } else stack.length = 0;
     let t = e.topic;
-    if (paste) {
+    if (t === FOCUS_TOPIC && !e.bullet) { if (text) out.push({ text, topic: t, focus: true }); continue; }
+    if (t === 'carrybrain export' && /^Exported \d{4}-\d{2}-\d{2}T/.test(text)) continue; // the export's own header line
+    const kind = readKind(text);
+    text = kind.text;
+    if (paste && !kind.kind) {
       const split = splitTopicLine(text);
       if (split) { t = split.topic; text = split.text.charAt(0).toUpperCase() + split.text.slice(1); }
     }
     if (/:$/.test(text)) continue; // "Here you go:", "Run these commands:": a lead-in, not a fact
-    for (const part of splitLong(text)) if (part.replace(/[^\p{L}\p{N}]/gu, '').length >= 2) out.push({ text: part, topic: t });
+    const extra = kind.kind ? { kind: kind.kind, ...(kind.why ? { why: kind.why } : {}), ...(kind.project ? { project: kind.project } : {}) } : {};
+    for (const part of splitLong(text)) if (part.replace(/[^\p{L}\p{N}]/gu, '').length >= 2) out.push({ text: part, topic: t, ...extra });
   }
   // The same line twice in one text is one candidate.
   const seen = new Set();
   return out.filter((x) => (seen.has(squash(x.text)) ? false : (seen.add(squash(x.text)), true)));
 }
 
+/** Splits parseMarkdown's output into the facts and the "Current focus" (the first one; no focus key without one). */
+export function splitFocus(items) {
+  const focus = items.find((i) => i.focus)?.text;
+  return { items: items.filter((i) => !i.focus), ...(focus ? { focus } : {}) };
+}
+
 /** A pasted answer: one fact per line, `topic: fact`. */
 export function parsePaste(text) {
   const lines = String(text ?? '').split(/\r\n?|\n/).filter((l) => l.trim()).length;
   if (lines > LIMITS.lines) return { items: [], lines, error: `That's over ${LIMITS.lines.toLocaleString('en')} lines. Paste it in parts.` };
-  return { items: parseMarkdown(text, { paste: true }), lines };
+  return { ...splitFocus(parseMarkdown(text, { paste: true })), lines };
 }
 
 // ---------------------------------------------------------------- SKILL.md
@@ -205,5 +233,5 @@ export function parseFile(path, text, size = String(text ?? '').length) {
     return { ...out, label: isSkillFile && !folder ? `${slug}/SKILL.md` : out.label, skills: [skill] };
   }
   if (isSkillFile) return { ...out, error: 'Not a skill: a SKILL.md starts with --- name: … description: … ---' };
-  return { ...out, items: parseMarkdown(text) };
+  return { ...out, ...splitFocus(parseMarkdown(text)) };
 }

@@ -397,6 +397,49 @@ ALTER TABLE agents ADD COLUMN parent_id INTEGER REFERENCES agents(id);
 CREATE INDEX agents_parent ON agents(parent_id);
 `,
   },
+  {
+    // Decisions, lessons and the current focus (spec 6.23). Additive only: two columns with a default or NULL, one
+    // partial index, one small table and its version triggers. No table is rebuilt and no row changes, so a live brain
+    // (and an older backup, on restore) migrates in place.
+    //   facts.kind     'fact' (every existing row), 'decision' (what was chosen; why says why) or 'lesson' (a gotcha).
+    //                  Decisions and lessons are facts: same sources, history, review, search, export and undo.
+    //   facts.why      the reason for a decision ("one less service, free at our size"), or what a lesson cost.
+    //   facts.project  (since 002, unused until now) the repo a decision or lesson belongs to; NULL = general.
+    //   focus          what the user is working toward now, one or two lines. At most one 'live' row. Every change is
+    //                  a row, so history and undo work like facts: 'held' waits for the owner (an agent changing a
+    //                  focus it didn't set), 'replaced' by a newer one, 'cleared', 'dismissed' (a held one turned down).
+    //                  action 'clear' is a held request to clear the live focus (replaces_id).
+    name: '007_decisions_lessons_focus.sql',
+    sql: `
+ALTER TABLE facts ADD COLUMN kind TEXT NOT NULL DEFAULT 'fact' CHECK (kind IN ('fact','decision','lesson'));
+ALTER TABLE facts ADD COLUMN why TEXT;
+-- The brief's Decisions and Lessons sections: only those rows cost an index entry.
+CREATE INDEX facts_kinds ON facts(kind, created_at DESC) WHERE kind != 'fact';
+CREATE TRIGGER facts_kind_version_au AFTER UPDATE OF kind, why, project ON facts BEGIN
+  UPDATE brain_state SET version = MAX(version + 1, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = 1;
+END;
+
+CREATE TABLE focus (
+  id              INTEGER PRIMARY KEY,
+  text            TEXT NOT NULL,
+  action          TEXT NOT NULL DEFAULT 'set' CHECK (action IN ('set','clear')),
+  status          TEXT NOT NULL CHECK (status IN ('live','held','replaced','cleared','dismissed')),
+  set_by_agent_id INTEGER REFERENCES agents(id),   -- NULL means the user
+  replaces_id     INTEGER REFERENCES focus(id),    -- the focus this one replaces (or, for action 'clear', clears)
+  flag_reason     TEXT,
+  created_at      TEXT NOT NULL,
+  decided_at      TEXT,
+  decided_by      TEXT                             -- 'user', 'agent:<id>'
+);
+CREATE INDEX focus_status ON focus(status);
+CREATE TRIGGER focus_version_ai AFTER INSERT ON focus BEGIN
+  UPDATE brain_state SET version = MAX(version + 1, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = 1;
+END;
+CREATE TRIGGER focus_version_au AFTER UPDATE ON focus BEGIN
+  UPDATE brain_state SET version = MAX(version + 1, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = 1;
+END;
+`,
+  },
 ];
 
 /**

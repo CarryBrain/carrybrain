@@ -517,6 +517,55 @@ main:focus-visible { outline: none; }
 .profile-topics { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 .profile-topics a { color: var(--ink); text-underline-offset: 3px; }
 
+/* Decisions, lessons and the current focus (spec 6.23, round-12 pick A) */
+.focus-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 18px; padding: 16px 22px;
+  background: rgba(255, 122, 47, .06); border: 1px solid rgba(255, 122, 47, .45); border-radius: var(--r-md);
+}
+.focus-strip > .ico { color: var(--orange); flex: none; }
+.focus-text { flex: 1 1 320px; min-width: 0; font-size: 19px; line-height: 1.4; overflow-wrap: anywhere; }
+.focus-text strong { font-weight: 700; }
+.focus-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 15px; }
+.focus-link { color: var(--orange); font-size: 15px; text-decoration-color: rgba(255, 122, 47, .5); }
+.focus-link:hover { text-decoration-color: var(--orange); }
+.focus-clear { color: var(--muted); text-decoration-color: var(--line-strong); }
+.focus-since { padding-left: 14px; border-left: 1px solid var(--line-strong); white-space: nowrap; }
+.focus-strip.is-empty { background: transparent; border-style: dashed; border-color: var(--line-strong); }
+.focus-strip.is-empty > .ico { color: var(--muted); }
+.focus-strip.is-empty .focus-text { font-size: 16px; }
+.focus-strip.is-stale { border-color: var(--orange); }
+.focus-stale { flex-basis: 100%; display: flex; align-items: center; gap: 8px; color: var(--on-chip); font-size: 14.5px; }
+.focus-stale .ico { color: var(--orange); }
+.focus-strip.is-editing { align-items: flex-start; }
+.focus-strip.is-editing > .ico { margin-top: 2px; }
+.focus-edit { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.focus-label { display: flex; flex-direction: column; gap: 8px; font-size: 16px; }
+.focus-editor { font-size: 18px; }
+.focus-edit-actions { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.kind-fact { grid-template-columns: minmax(0, 1fr); padding-left: 10px; }
+.kind-text { font-size: 17px; font-weight: 700; line-height: 1.35; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.kind-why { margin-top: -3px; color: var(--muted); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.profile-decisions .profile-list > li + li, .profile-lessons .profile-list > li + li { border-top: 1px solid #262626; }
+.profile-topics[hidden] { display: none; }
+.chip-kind { background: transparent; border: 1px solid rgba(255, 122, 47, .55); color: var(--on-chip); }
+.detail-why { margin-top: 14px; font-size: 17px; line-height: 1.45; overflow-wrap: anywhere; }
+.detail-why strong { font-weight: 600; }
+.detail-kind-edit .detail-label { margin: 18px 0 8px; }
+.kind-pick { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line-strong); border-radius: var(--r-full); }
+.kind-opt { padding: 6px 16px; border: 0; border-radius: var(--r-full); background: transparent; color: var(--muted); font-size: 15px; font-weight: 500; }
+.kind-opt[aria-checked="true"] { background: var(--main); color: var(--on-main); }
+.kind-fields[hidden] { display: none; }
+.editor-why { font-size: 16px; }
+.detail-project { width: 100%; }
+@media (max-width: 640px) {
+  .focus-strip { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px 12px; padding: 14px 16px; }
+  .focus-strip > .ico { margin-top: 2px; }
+  .focus-text { font-size: 17px; }
+  .focus-actions, .focus-edit { grid-column: 2; }
+  .focus-stale { grid-column: 1 / -1; }
+  .focus-since { padding-left: 0; border-left: 0; }
+}
+
 /* The profile's "Needs a look" question */
 .conflict-slot:not(:empty) { margin-bottom: 20px; }
 .conflict {

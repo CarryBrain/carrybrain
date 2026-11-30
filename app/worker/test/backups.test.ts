@@ -177,6 +177,39 @@ describe('nightly R2 snapshots', () => {
     });
   });
 
+  it('decisions, lessons and the focus survive a dump and load; a file from before 007 loads and gets plain facts', async () => {
+    await session();
+    await runInDurableObject(brainStub(), (_o, state) => {
+      const db = new DoSqlDb(state.storage);
+      const at = new Date().toISOString();
+      db.prepare(`INSERT INTO facts (text, norm, topic, status, source_kind, created_at, kind, why, project) VALUES (?, ?, 'stack', 'live', 'user', ?, 'decision', ?, ?)`)
+        .run('Use D1, not Postgres', 'use d1, not postgres', at, 'One less service', 'carrybrain');
+      db.prepare(`UPDATE focus SET status = 'replaced' WHERE status = 'live'`).run();
+      db.prepare(`INSERT INTO focus (text, status, created_at) VALUES ('Launch the beta', 'live', ?)`).run(at);
+      const meta = { userId: 'me', day: '2026-11-20', createdAt: at, bookmark: null };
+      const before = JSON.parse(JSON.stringify(dumpBrain(db, meta))) as BrainDump;
+      expect(before.tables.focus.some((r) => r.text === 'Launch the beta')).toBe(true);
+      db.prepare(`UPDATE facts SET kind = 'fact', why = NULL WHERE text = 'Use D1, not Postgres'`).run();
+      db.prepare(`DELETE FROM focus`).run();
+      db.transaction(() => loadDump(db, checkDump(before, 'me')))();
+      expect(db.prepare(`SELECT kind, why, project FROM facts WHERE text = 'Use D1, not Postgres'`).get()).toEqual({ kind: 'decision', why: 'One less service', project: 'carrybrain' });
+      expect(db.prepare(`SELECT text FROM focus WHERE status = 'live'`).pluck().get()).toBe('Launch the beta');
+
+      // As if taken before 007: no focus table, no kind or why on facts.
+      const keep = (n: string) => !n.startsWith('007_');
+      const { focus: _f, ...tables } = before.tables;
+      const { focus: _fc, ...row_counts } = before.manifest.row_counts;
+      tables.schema_migrations = tables.schema_migrations.filter((r) => keep(r.name as string));
+      tables.facts = tables.facts.map(({ kind: _k, why: _w, ...r }) => r);
+      row_counts.schema_migrations = tables.schema_migrations.length;
+      const older = checkDump({ ...before, tables, manifest: { ...before.manifest, row_counts, migrations: before.manifest.migrations.filter((m) => keep(m.name)) } }, 'me');
+      db.transaction(() => loadDump(db, older))();
+      expect(db.prepare('SELECT name FROM schema_migrations').pluck().all()).toContain('007_decisions_lessons_focus.sql');
+      expect(db.prepare(`SELECT kind, why FROM facts WHERE text = 'Use D1, not Postgres'`).get()).toEqual({ kind: 'fact', why: null });
+      expect(db.prepare('SELECT COUNT(*) FROM focus').pluck().get()).toBe(0);
+    });
+  });
+
   it('a file from an older schema loads at that schema, then migrates up to the current one', async () => {
     await session();
     await runInDurableObject(brainStub(), (_o, state) => {
