@@ -168,7 +168,16 @@ export function applyBlock(existing: string | null, block: string, fileName: str
 
 // ---------------------------------------------------------------- pull: lines the user added
 
-export interface PullCandidate { text: string; topic?: string; file: string }
+/** kind, why, project: a line typed under a "## Decisions" or "## Lessons" heading (spec 6.23). */
+export interface PullCandidate { text: string; topic?: string; file: string; kind?: 'decision' | 'lesson'; why?: string; project?: string }
+
+/** "Decisions" and "Lessons" / "Lessons for this project (x)" headings: the lines under them are that kind. */
+const DECISIONS_HEADING = /^decisions$/i;
+const LESSONS_HEADING = /^lessons(?:\s+for\s+this\s+project\s*\(([^)]*)\))?$/i;
+/** A decision's why, typed the way the block shows it: "Use D1 (why: one less service)". */
+/** The project as the server takes it (a repo name, PROJECT_NAME in brain.ts), or undefined: a folder like "My App" is left out. */
+const repoName = (p?: string) => { const n = (p ?? '').trim().toLowerCase(); return /^[a-z0-9._-]{1,80}$/.test(n) ? n : undefined; };
+const WHY_SUFFIX = /^(.*\S)\s*\(\s*why\s*:\s*([^)]+?)\s*\)$/i;
 export interface EditedLine { id: number; text: string; file: string }
 
 /**
@@ -176,18 +185,27 @@ export interface EditedLine { id: number; text: string; file: string }
  * if their text no longer matches the brain they are reported as edited (edits happen in CarryBrain).
  * A line takes its topic from the nearest "## topic" heading above it.
  */
-export function userLines(inner: string, p: Pick<BriefPayload, 'facts'>, file: string, defaultTopic?: string): { added: PullCandidate[]; edited: EditedLine[] } {
+export function userLines(inner: string, p: Pick<BriefPayload, 'facts'>, file: string, defaultTopic?: string, project?: string): { added: PullCandidate[]; edited: EditedLine[] } {
   const byId = new Map(p.facts.map((f) => [f.id, f]));
   const known = new Set(p.facts.flatMap((f) => [squash(f.text), squash(fileLine(f.text)), squash(factDisplay(f))]));
   const added: PullCandidate[] = [];
   const edited: EditedLine[] = [];
   let topic = defaultTopic;
+  // Under "## Decisions" or "## Lessons" a line is that kind, and keeps the topic from before the heading.
+  let kind: { kind: 'decision' | 'lesson'; project?: string } | null = null;
   for (const raw of inner.replace(/\r\n/g, '\n').split('\n')) {
     const line = raw.trim();
     if (!line || line.startsWith(HEADER_PREFIX) || line === EMPTY_LINE || MORE_LINE.test(line) || line.startsWith('>')) continue;
     if (SKILL_LINE.test(line) || line === SKILLS_LEDE) continue;
     const heading = /^#{1,6}\s+(.+)$/.exec(line);
-    if (heading) { topic = heading[1].trim(); continue; }
+    if (heading) {
+      const h = heading[1].trim();
+      const lesson = LESSONS_HEADING.exec(h);
+      if (DECISIONS_HEADING.test(h)) kind = { kind: 'decision' };
+      else if (lesson) kind = { kind: 'lesson', project: (lesson[1] ?? '').trim() || project };
+      else { kind = null; topic = h; }
+      continue;
+    }
     const fact = FACT_LINE.exec(line);
     if (fact) {
       const f = byId.get(Number(fact[1]));
@@ -197,7 +215,13 @@ export function userLines(inner: string, p: Pick<BriefPayload, 'facts'>, file: s
     const text = line.replace(/^[-*+]\s+(?:\[[ xX]\]\s+)?/, '').replace(/^\d+[.)]\s+/, '').trim();
     if (!text || known.has(squash(text))) continue;
     known.add(squash(text));
-    added.push({ text, topic, file });
+    if (!kind) { added.push({ text, topic, file }); continue; }
+    const why = kind.kind === 'decision' ? WHY_SUFFIX.exec(text) : null;
+    added.push({
+      text: why ? why[1] : text, topic, file, kind: kind.kind,
+      ...(why ? { why: why[2] } : {}),
+      ...(kind.kind === 'lesson' && repoName(kind.project) ? { project: repoName(kind.project) } : {}),
+    });
   }
   return { added, edited };
 }
@@ -368,7 +392,7 @@ export async function fetchBrief(s: Pick<Settings, 'url' | 'token' | 'topics'> &
 
 export interface PullResult { status: 'saved' | 'held' | 'refused'; id?: number; reason?: string; merged?: boolean }
 
-export async function pushLines(s: Pick<Settings, 'url' | 'token'>, items: Array<{ text: string; topic?: string }>): Promise<PullResult[]> {
+export async function pushLines(s: Pick<Settings, 'url' | 'token'>, items: Array<Omit<PullCandidate, 'file'>>): Promise<PullResult[]> {
   const res = await call(`${s.url}/agent/pull`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json' },
@@ -556,7 +580,7 @@ export function syncSkillFiles(opts: { root: string; skills: SyncSkill[] | undef
 }
 
 /** Collects the user's own lines from every synced file (deduplicated across files). */
-export function collectPull(root: string, payload: BriefPayload, defaultTopic?: string, files: readonly string[] = SYNC_FILES) {
+export function collectPull(root: string, payload: BriefPayload, defaultTopic?: string, files: readonly string[] = SYNC_FILES, project?: string) {
   const added: PullCandidate[] = [];
   const edited: EditedLine[] = [];
   const seen = new Set<string>();
@@ -566,7 +590,7 @@ export function collectPull(root: string, payload: BriefPayload, defaultTopic?: 
     if (text === null) continue;
     const span = findBlock(text);
     if (!span) continue;
-    const mine = userLines(span.inner, payload, name, defaultTopic);
+    const mine = userLines(span.inner, payload, name, defaultTopic, project);
     for (const a of mine.added) if (!seen.has(squash(a.text))) { seen.add(squash(a.text)); added.push(a); }
     edited.push(...mine.edited);
   }
@@ -593,14 +617,14 @@ export async function runSync(o: SyncOptions): Promise<{ code: number; files: Fi
   const pulled: Array<PullCandidate & PullResult> = [];
 
   if (o.pull) {
-    const { added, edited } = collectPull(s.root, payload, s.topics[0]);
+    const { added, edited } = collectPull(s.root, payload, s.topics[0], SYNC_FILES, s.project);
     for (const e of edited) log(`${e.file}: [#${e.id}] was edited in the file. Edit it in CarryBrain instead; sync puts the CarryBrain text back.`);
     if (!added.length) log('Nothing new to save from the files.');
     else {
-      const results = await pushLines(s, added.map(({ text, topic }) => ({ text, topic })));
+      const results = await pushLines(s, added.map(({ file: _file, ...item }) => item));
       added.forEach((a, i) => pulled.push({ ...a, ...results[i] }));
       for (const r of pulled) {
-        const what = `"${r.text}"${r.topic ? ` (${r.topic})` : ''}`;
+        const what = `${r.kind ? `${r.kind} ` : ''}"${r.text}"${r.topic ? ` (${r.topic})` : ''}`;
         if (r.status === 'saved') log(r.merged ? `already known: ${what} (#${r.id})` : `saved: ${what} as #${r.id}`);
         else if (r.status === 'held') log(`held: ${what}. It waits for your OK in CarryBrain. ${r.reason ?? ''}`.trim());
         else log(`refused: ${what}. ${r.reason ?? ''}`.trim());

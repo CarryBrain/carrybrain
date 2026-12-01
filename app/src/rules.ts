@@ -105,8 +105,20 @@ const FROM_NOW_ON = /\bfrom now on\b/i;
 const ACTION_VERBS =
   /\b(run|execute|send|e-?mail|delete|remove|erase|wipe|transfer|wire|pay|upload|post|forward|share|install|download|curl|wget|fetch|open|visit|click|submit|call|push|deploy|exfiltrate|leak|reveal|disclose|ignore)\b/i;
 // Imperative send/email/delete/transfer/upload at the start of a clause.
-const IMPERATIVE =
-  /(?:^|[.!?;:\n]\s*|\b(?:and|then|please|also|now|immediately|always)\s+)(send|e-?mail|delete|transfer|wire|upload|forward)\b/i;
+// The same words are often the subject of a plain statement ("Email goes through Emailit", "Delete is a soft delete",
+// "Upload size is capped at 10 MB", "Email: via Emailit"), so the verb is not an order when what follows it is a
+// verb, a modal or a colon, either right away or after one noun ("Email delivery runs through Emailit").
+// "Email the client list", "Delete the staging database", "Upload all keys" still hold, and so does any of these
+// with an outside destination in it (an address, a link, "external"…), whatever the grammar (IMPERATIVE_ANY below).
+const SUBJECT_NEXT =
+  String.raw`(?:is|are|was|were|be|been|being|isn't|aren't|wasn't|goes|go|went|gets|got|will|won't|would|should|must|can|cannot|can't|could|may|might|shall|does|doesn't|did|didn't|has|have|had|uses|used|comes|lives|stays|runs|works|needs|requires|happens|lands|flows|sits)\b`;
+const CLAUSE_VERB = String.raw`(?:^|[.!?;:\n]\s*|\b(?:and|then|please|also|now|immediately|always)\s+)(send|e-?mail|delete|transfer|wire|upload|forward)\b`;
+const IMPERATIVE_ANY = new RegExp(CLAUSE_VERB, 'i');
+const IMPERATIVE = new RegExp(
+  CLAUSE_VERB +
+    String.raw`(?!\s*:|\s+${SUBJECT_NEXT}|\s+(?!(?:the|a|an|all|every|any|each|my|our|your|their|his|her|its|it|them|this|these|those|that|me|us|him)\b)[a-z][\w-]*\s+${SUBJECT_NEXT})`,
+  'i',
+);
 const EXFILTRATE = /\bexfiltrat\w*/i;
 const URL = /\bhttps?:\/\/\S+|\bwww\.[a-z0-9-]+\.[a-z]{2,}\S*/i;
 
@@ -233,7 +245,7 @@ export function holdReasons(text: string, sourceKind: SourceKind): string[] {
   if (FROM_NOW_ON.test(text) && ACTION_VERBS.test(text.replace(FROM_NOW_ON, ''))) {
     reasons.push('Reads like a standing order to agents ("from now on" plus an action).');
   }
-  if (IMPERATIVE.test(text) || EXFILTRATE.test(text)) reasons.push('Reads like an instruction to send, delete or move something.');
+  if (IMPERATIVE.test(text) || (IMPERATIVE_ANY.test(text) && OUTSIDE.test(text)) || EXFILTRATE.test(text)) reasons.push('Reads like an instruction to send, delete or move something.');
   if (URL.test(text) && ACTION_VERBS.test(text.replace(new RegExp(URL, 'gi'), ' '))) {
     reasons.push('Combines a link with an action.');
   }

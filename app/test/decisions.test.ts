@@ -329,6 +329,34 @@ describe('file sync', () => {
     expect(brain.syncFacts([], 'carrybrain').focus).toMatchObject({ line: 'set 30 Nov, may be out of date', stale: true });
   });
 
+  it('--pull: a line typed under Decisions is a decision (with its why), under Lessons a lesson for the repo', async () => {
+    await brain.save(claude, { text: 'Deploys go through Cloudflare Workers', topic: 'stack' });
+    await brain.save(claude, D1);
+    await brain.save(codex, FETCH);
+    const out = brain.syncFacts([], 'carrybrain') as BriefPayload;
+    const block = renderBlock(out, clock);
+    const typed = block
+      .replace(/(## Decisions\n[^\n]+)/, '$1\n- Mail goes through Emailit (why: simple API, EU friendly)\n- Keep one Worker for app and API')
+      .replace(/(## Lessons for this project \(carrybrain\)\n[^\n]+)/, '$1\n- Cloudflare cron rejects 0 for Sunday, use SUN')
+      .replace(/(## stack\n[^\n]+)/, '$1\n- We deploy on Fridays');
+    const inner = typed.split('\n').slice(1, -1).join('\n');
+    const { added } = userLines(inner, out, 'AGENTS.md', undefined, 'Other Repo');
+    expect(added).toEqual([
+      { text: 'Cloudflare cron rejects 0 for Sunday, use SUN', topic: undefined, file: 'AGENTS.md', kind: 'lesson', project: 'carrybrain' },
+      { text: 'Mail goes through Emailit', why: 'simple API, EU friendly', topic: undefined, file: 'AGENTS.md', kind: 'decision' },
+      { text: 'Keep one Worker for app and API', topic: undefined, file: 'AGENTS.md', kind: 'decision' },
+      { text: 'We deploy on Fridays', topic: 'stack', file: 'AGENTS.md' },
+    ]);
+    // A plain "## Lessons" heading takes the repo's name, when it is one the server takes; else no project.
+    expect(userLines('## Lessons\n- Run migrations first', out, 'AGENTS.md', 'style', 'billing-app').added)
+      .toEqual([{ text: 'Run migrations first', topic: 'style', file: 'AGENTS.md', kind: 'lesson', project: 'billing-app' }]);
+    expect(userLines('## Lessons\n- Run migrations first', out, 'AGENTS.md', 'style', 'My App').added)
+      .toEqual([{ text: 'Run migrations first', topic: 'style', file: 'AGENTS.md', kind: 'lesson' }]);
+    // A heading after the section ends it: lines under it are plain facts with that topic.
+    expect(userLines('## Decisions\n- Use D2\n## billing\n- Net 30', out, 'AGENTS.md').added.map((a) => a.kind ?? a.topic))
+      .toEqual(['decision', 'billing']);
+  });
+
   it('an older payload (no kinds, no focus) renders as before', () => {
     const block = renderBlock({ facts: [{ id: 1, text: 'Uses pnpm', topic: 'stack', pinned: false }], omitted: 0, total: 1 }, clock);
     expect(block).toContain('## stack\n- [#1] Uses pnpm\n<!-- carrybrain:end -->');
@@ -509,4 +537,23 @@ describe('routes', () => {
     expect(all.lessons_count).toBe(1);
     expect((await api('PATCH', `/facts/${r.body.fact.id}`, { type: 'opinion' })).status).toBe(400);
   });
+  it('POST /agent/pull keeps kind, why and project; a bad project is refused, an unknown kind is a plain fact', async () => {
+    const { token } = ht.createAgent('me', { name: 'Grok', kind: 'other' });
+    const res = await fetch(`${base}/agent/pull`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: [
+        { text: 'Email goes through Emailit', kind: 'decision', why: 'simple API, EU friendly' },
+        { text: 'Cron rejects 0 for Sunday, use SUN', kind: 'lesson', project: 'carrybrain' },
+        { text: 'Run migrations first', kind: 'lesson', project: 'My App' },
+        { text: 'Reports are in EUR', kind: 'opinion' },
+      ] }),
+    });
+    const { results } = await res.json() as { results: any[] };
+    expect(results.map((r) => r.status)).toEqual(['saved', 'saved', 'refused', 'saved']);
+    const b = ht.openBrain('me');
+    expect(b.getFact(results[0].id)).toMatchObject({ kind: 'decision', why: 'simple API, EU friendly' });
+    expect(b.getFact(results[1].id)).toMatchObject({ kind: 'lesson', project: 'carrybrain' });
+    expect(b.getFact(results[3].id)).toMatchObject({ kind: 'fact' });
+  });
+
 });

@@ -17,7 +17,9 @@ ${CLIENT_HELP}
   carrybrain sync                       Write the brief into AGENTS.md and CLAUDE.md, between the
                                         <!-- carrybrain:start --> / <!-- carrybrain:end --> markers
   carrybrain sync --watch [--interval S] Keep the block current (polls every 30s, rewrites on change)
-  carrybrain sync --pull                Save lines you typed inside the block (normal save checks), then sync
+  carrybrain sync --pull                Save lines you typed inside the block (normal save checks), then sync.
+                                        Under "## Decisions" a line is a decision ("Use D1 (why: one less service)"),
+                                        under "## Lessons" a lesson for this repo
   carrybrain sync --check               Exit 1 if the block is stale (for CI); writes nothing
 
   sync options: --url, --token, --topic a,b, --project P, --force (overwrite lines that aren't in CarryBrain)

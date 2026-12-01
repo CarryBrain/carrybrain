@@ -360,6 +360,11 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
       const items = body.items.map((i: any) => ({
         text: String(i?.text ?? ''), topic: i?.topic === undefined ? undefined : String(i.topic),
         source_excerpt: i?.source_excerpt === undefined ? undefined : String(i.source_excerpt),
+        // A line typed under "## Decisions" or "## Lessons" (spec 6.23). Same checks as an MCP save with these fields:
+        // an unknown kind is a plain fact, a project that isn't a repo name is refused, the why gets the instruction checks.
+        ...(i?.kind === 'decision' || i?.kind === 'lesson' ? { kind: i.kind } : {}),
+        ...(i?.why === undefined ? {} : { why: String(i.why) }),
+        ...(i?.project === undefined ? {} : { project: String(i.project) }),
       }));
       // File sync. Any agent token can call this, so the lines get every check a normal save gets and are stored as
       // source_kind 'agent' (event via: 'file_sync'). userTyped only skips the judge's "not a lasting fact" refusal.
