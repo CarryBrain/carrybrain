@@ -4,7 +4,8 @@ import { api } from './api.js';
 import { rerender, setNeedsALook } from './app.js';
 import { isEmpty, readFlag, renderFirstRun, showFirstRun } from './firstrun.js';
 import { LIVE_POLL_MS, NEW_FOR_MS, newlySaved, paintLive } from './live.js';
-import { age, conflictLabels, focusSince, groupProfile, kindLabel, whyLine } from './profile.js';
+import { paintHandover } from './handover.js';
+import { age, conflictLabels, focusSince, groupProfile, kindLabel, mostlyFrom, sideCount, whyLine } from './profile.js';
 import {
   ago, day, errorBox, h, icon, loading, mark, monthYear, plural, shortDate, sourceKindLabel, toast, topicLabel,
 } from './ui.js';
@@ -19,8 +20,39 @@ const state = { q: '', reviewOpen: false, reviewIndex: 0, focus: null };
 const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_MIN = 2;
 
-/** fact id -> until (ms): facts an agent saved while the page was open, shown with a "New" tag (Live card). */
+/** fact id -> until (ms): facts an agent saved while the page was open, shown with a small orange dot (Live card). */
 const fresh = new Map();
+/** Facts of a new agent's handover not yet marked seen (spec 7.4): their dot stays until "Looks good" or the review. */
+let unseen = new Set();
+
+/** New: saved while the page was open (for NEW_FOR_MS), or part of a handover not yet seen. */
+const isNewFact = (f) => (fresh.get(f.id) ?? 0) > Date.now() || unseen.has(f.id);
+
+/** Round 13 (pick A): the only mark a new fact gets. Its words are for screen readers. */
+const newDot = () => h('span', { class: 'new-dot' }, h('span', { class: 'sr-only' }, 'New: '));
+
+let clampSeq = 0;
+/**
+ * A fact row in a list item with a quiet "more" after it: long text is cut at two lines, and "more" shows all of it
+ * with its source chip (round 13). always: "more" even when nothing is cut (the profile, where the chip hides).
+ */
+function clampItem(row, always) {
+  const text = row.querySelector('.clamp');
+  text.id = `fact-text-${++clampSeq}`;
+  const li = h('li', { class: 'clamp-item' }, row);
+  const more = h('button', {
+    type: 'button', class: 'more-btn', 'aria-expanded': 'false', 'aria-describedby': text.id,
+    onclick: () => {
+      const open = li.classList.toggle('is-open');
+      more.setAttribute('aria-expanded', String(open));
+      more.textContent = open ? 'less' : 'more';
+    },
+  }, 'more');
+  li.append(more);
+  // Only measurable once drawn: a row whose text fits gets no "more" (unless always).
+  if (!always) requestAnimationFrame(() => { if (text.scrollHeight <= text.clientHeight + 1) more.hidden = true; });
+  return li;
+}
 
 const TOPIC_ICON = { stack: 'layers', style: 'list', clients: 'clipboard', projects: 'folder', 'about me': 'user' };
 /** The default view's heading (round-11 pick 3B); a topic page is titled by its topic. */
@@ -33,7 +65,8 @@ export async function renderBrain(main, { rest }) {
   main.replaceChildren(h('div', { class: 'page' }, loading('Loading your brain…')));
 
   if (state.q.length < SEARCH_MIN) state.q = '';
-  const [agentsRes, data, handoffsRes, activityRes] = await Promise.all([api.agents(), api.brain({ topic }), api.handoffs(), api.activity().catch(() => ({ events: [] }))]);
+  const [agentsRes, data, handoffsRes, activityRes, handoverRes] = await Promise.all([api.agents(), api.brain({ topic }), api.handoffs(),
+    api.activity().catch(() => ({ events: [] })), api.handover().catch(() => ({ handover: null }))]);
   setNeedsALook(data.needs_a_look);
 
   // First run (round-11 pick 2B): an empty brain, or a setup still open in this browser, follows the terminal.
@@ -43,6 +76,7 @@ export async function renderBrain(main, { rest }) {
 
   // ---------------------------------------------------------------- layout
   const sidebar = h('nav', { class: 'topics', 'aria-label': 'Topics' });
+  const handoverSlot = h('div', { class: 'handover-slot' });
   const liveSlot = h('div', { class: 'live-slot' });
   const progress = h('div', { class: 'progress-slot' });
   const bar = h('div', { class: 'needs-slot' });
@@ -61,6 +95,7 @@ export async function renderBrain(main, { rest }) {
   main.replaceChildren(h('div', { class: 'brain' },
     sidebar,
     h('section', { class: 'brain-main', 'aria-labelledby': 'brain-title' },
+      handoverSlot,
       liveSlot,
       progress,
       bar,
@@ -77,6 +112,7 @@ export async function renderBrain(main, { rest }) {
   let current = data;
   let found = null;
   let handoffs = handoffsRes;
+  let handover = handoverRes.handover;
   // The profile's "Needs a look" question: held saves that disagree with a live fact (from /api/review).
   let conflicts = [];
   let timer;
@@ -115,7 +151,9 @@ export async function renderBrain(main, { rest }) {
 
   async function reload() {
     try {
-      [current, handoffs] = await Promise.all([api.brain({ topic }), api.handoffs()]);
+      let ho;
+      [current, handoffs, ho] = await Promise.all([api.brain({ topic }), api.handoffs(), api.handover().catch(() => ({ handover }))]);
+      handover = ho.handover;
       await loadConflicts();
       setNeedsALook(current.needs_a_look);
       if (state.q) await runSearch(); else paint();
@@ -136,6 +174,8 @@ export async function renderBrain(main, { rest }) {
   }
 
   function paint() {
+    unseen = new Set(handover?.facts.map((f) => f.id) ?? []);
+    paintHandover(handoverSlot, handover, () => { for (const id of unseen) fresh.delete(id); handover = null; void reload(); });
     paintSidebar(sidebar, current, topic);
     paintProgress(progress, handoffs.active, reload);
     paintBar(bar, current.needs_a_look, reload);
@@ -155,7 +195,7 @@ export async function renderBrain(main, { rest }) {
   paint();
 
   // The Live card (round-11 pick 1B): every LIVE_POLL_MS while the tab is visible. A fact an agent saves meanwhile
-  // reloads the list, where it shows with a "New" tag for NEW_FOR_MS.
+  // reloads the list, where it shows with a small orange dot for NEW_FOR_MS (round 13: no more orange rows).
   let lastEvent = activityRes.events[0]?.id ?? 0;
   let liveTimer = null;
   let stopped = false;
@@ -219,11 +259,14 @@ export function paintSidebar(el, data, topic, section = null) {
       return li;
     }),
     // Skills and Routines, below a divider (spec 7; round-3 pick A).
-    [['skills', 'Skills', data.skills_count ?? 0, 'book'], ['routines', 'Routines', data.routines_count ?? 0, 'clock']].map(([key, label, count, ico], i) => {
+    // Held ones wait for the user's OK: "2 waiting" (round 13), not a 0. The page's "needs a look" bar reviews them.
+    [['skills', 'Skills', data.skills_count ?? 0, data.skills_held ?? 0, 'book'], ['routines', 'Routines', data.routines_count ?? 0, data.routines_held ?? 0, 'clock']].map(([key, label, count, held, ico], i) => {
       const on = section === key;
+      const shown = sideCount(count, held);
       return h('li', { class: i === 0 ? 'topic-section-sep' : null },
         h('a', { class: `topic${on ? ' is-active' : ''}`, href: `#/${key}`, 'aria-current': on ? 'page' : null },
-          icon(ico, 20), h('span', { class: 'topic-name' }, label), h('span', { class: 'topic-count' }, count)));
+          icon(ico, 20), h('span', { class: 'topic-name' }, label),
+          h('span', { class: `topic-count${held ? ' is-waiting' : ''}` }, held ? h('span', { class: 'dot dot-orange', 'aria-hidden': 'true' }) : null, shown)));
     })));
 }
 
@@ -246,7 +289,7 @@ function paintList(el, data, topic, open, loadMore) {
     return;
   }
 
-  const rows = (items) => h('ul', { class: 'fact-list' }, items.map((f) => h('li', {}, factRow(f, open))));
+  const rows = (items) => h('ul', { class: 'fact-list' }, items.map((f) => clampItem(factRow(f, open), false)));
   if (state.q) {
     el.replaceChildren(h('p', { class: 'result-count' }, `${plural(facts.length, 'result')} for “${state.q}”`), rows(facts));
   } else if (!topic) {
@@ -275,7 +318,7 @@ function paintList(el, data, topic, open, loadMore) {
 function factRow(f, open) {
   const who = f.source.agent_name ?? 'Unknown agent';
   const more = f.sources_count > 1 ? ` +${f.sources_count - 1} more` : '';
-  const isNew = (fresh.get(f.id) ?? 0) > Date.now();
+  const isNew = isNewFact(f);
   const row = h('button', {
     type: 'button', class: `fact-row${isNew ? ' is-new' : ''}`,
     title: f.source.excerpt ? `“${f.source.excerpt}”` : null,
@@ -283,8 +326,8 @@ function factRow(f, open) {
   },
   mark(f.source.agent_kind, who),
   h('span', { class: 'fact-body' },
-    h('span', { class: 'fact-text' }, kindLabel(f.type) ? h('span', { class: `chip chip-sm chip-kind chip-${f.type}` }, kindLabel(f.type)) : null,
-      f.text, isNew ? h('span', { class: 'tag-new' }, 'New') : null, f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
+    h('span', { class: 'fact-text' }, isNew ? newDot() : null, kindLabel(f.type) ? h('span', { class: `chip chip-sm chip-kind chip-${f.type}` }, kindLabel(f.type)) : null,
+      h('span', { class: 'clamp' }, f.text), f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
       f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
     kindLabel(f.type) && (f.why || f.project) ? h('span', { class: 'fact-changed' }, whyLine(f)) : null,
     f.changed_from ? h('span', { class: 'fact-changed' }, `changed from ${f.changed_from.text}`) : null),
@@ -307,9 +350,11 @@ function paintProfile(el, data, open) {
     sections.map((s) => {
     const facts = s.facts.slice(0, SECTION_FACTS);
     const hidden = s.total - facts.length;
+    const from = mostlyFrom(facts);
     return h('section', { class: `profile-card profile-${s.key}`, 'aria-labelledby': `profile-${s.key}` },
-      h('h2', { class: 'profile-title', id: `profile-${s.key}` }, icon(s.icon, 24), s.title),
-      h('ul', { class: 'profile-list' }, facts.map((f) => h('li', {}, profileFact(f, open)))),
+      h('div', { class: 'profile-head' }, h('h2', { class: 'profile-title', id: `profile-${s.key}` }, icon(s.icon, 24), s.title),
+        from ? h('p', { class: 'profile-from' }, `mostly from ${from}`) : null),
+      h('ul', { class: 'profile-list' }, facts.map((f) => clampItem(profileFact(f, open), true))),
       // Every topic of the section, with its count: the full list (Load more, editing) is its topic page.
       h('p', { class: 'profile-topics' }, hidden > 0 ? `${hidden} more in ` : 'In ',
         s.topics.map((t, i) => [i ? ', ' : '', h('a', { href: `#/brain/${encodeURIComponent(t.topic)}` }, `${topicLabel(t.topic)} (${t.count})`)])));
@@ -378,7 +423,7 @@ function kindCard(key, title, iconName, items, count, open) {
   const foot = h('p', { class: 'profile-topics' });
   const paintItems = () => {
     const shown = expanded ? items : items.slice(0, SECTION_FACTS);
-    list.replaceChildren(...shown.map((f) => h('li', {}, kindFact(f, open))));
+    list.replaceChildren(...shown.map((f) => clampItem(kindFact(f, open), true)));
     const more = items.length - shown.length;
     const beyond = Math.max(0, (count ?? items.length) - items.length);
     foot.replaceChildren(
@@ -393,11 +438,12 @@ function kindCard(key, title, iconName, items, count, open) {
 
 function kindFact(f, open) {
   const who = f.source.agent_name ?? 'Unknown agent';
-  const isNew = (fresh.get(f.id) ?? 0) > Date.now();
+  const isNew = isNewFact(f);
   const more = f.sources_count > 1 ? ` +${f.sources_count - 1}` : '';
   const row = h('button', { type: 'button', class: `profile-fact kind-fact${isNew ? ' is-new' : ''}`, title: f.source.excerpt ? `“${f.source.excerpt}”` : null },
+    h('span', { class: 'profile-bullet', 'aria-hidden': isNew ? null : 'true' }, isNew ? h('span', { class: 'sr-only' }, 'New: ') : null),
     h('span', { class: 'profile-body' },
-      h('span', { class: 'kind-text' }, f.text, isNew ? h('span', { class: 'tag-new' }, 'New') : null,
+      h('span', { class: 'kind-text' }, h('span', { class: 'clamp' }, f.text),
         f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
         f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
       h('span', { class: 'kind-why' }, whyLine(f)),
@@ -409,12 +455,12 @@ function kindFact(f, open) {
 
 function profileFact(f, open) {
   const who = f.source.agent_name ?? 'Unknown agent';
-  const isNew = (fresh.get(f.id) ?? 0) > Date.now();
+  const isNew = isNewFact(f);
   const more = f.sources_count > 1 ? ` +${f.sources_count - 1}` : '';
   const row = h('button', { type: 'button', class: `profile-fact${isNew ? ' is-new' : ''}`, title: f.source.excerpt ? `“${f.source.excerpt}”` : null },
-    h('span', { class: 'profile-bullet', 'aria-hidden': 'true' }),
+    h('span', { class: 'profile-bullet', 'aria-hidden': isNew ? null : 'true' }, isNew ? h('span', { class: 'sr-only' }, 'New: ') : null),
     h('span', { class: 'profile-body' },
-      h('span', { class: 'profile-text' }, f.text, isNew ? h('span', { class: 'tag-new' }, 'New') : null,
+      h('span', { class: 'profile-text' }, h('span', { class: 'clamp' }, f.text),
         f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
         f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
       f.changed_from ? h('span', { class: 'fact-changed' }, `changed from ${f.changed_from.text}`) : null,
@@ -718,7 +764,7 @@ function heldFocusView(item, reload) {
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => act('approve', clearing ? 'Focus cleared.' : 'Approved. Every agent reads the new focus.') }, clearing ? 'Clear it' : 'Approve')));
 }
 
-/** A skill from an agent (always held): name, "use when" and the steps. Dismiss is the safe default. */
+/** A held skill from an agent (flagged, or an update to someone else's): name, "use when" and the steps. Dismiss is the safe default. */
 function heldSkillView(item, reload) {
   const sk = item.skill;
   const upd = item.update_of;
@@ -747,7 +793,7 @@ function heldSkillView(item, reload) {
       h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => act('approve', upd ? `Approved. Every agent uses v${sk.version} now.` : 'Approved. Every agent can use it now.') }, 'Approve')));
 }
 
-/** A routine from an agent (always held). */
+/** A held routine from an agent (flagged, changes someone else's, or names another runner). */
 function heldRoutineView(item, reload) {
   const r = item.routine;
   const act = async (action, message) => {
@@ -774,7 +820,10 @@ function heldRoutineView(item, reload) {
 function plainReason(reason, conflict = false) {
   if (!reason) return 'Waiting for your OK.';
   const from = /web page/.test(reason) ? 'from a web page' : /tool result/.test(reason) ? 'from a tool result' : '';
-  if (/sending data outside|move data out/.test(reason)) return 'Reads like sending data outside';
+  if (/sending data outside|move data out/.test(reason)) {
+    const quote = /sending data outside: (".+?")(?: |$)/.exec(reason)?.[1];
+    return `Reads like sending data outside${quote ? `: ${quote}` : ''}`;
+  }
   const instruction = /Reads like|Combines a link|Runs a script/.test(reason);
   const changes = !conflict && /Would change/.test(reason);
   let line = instruction ? `Reads like an instruction${from ? ` ${from}` : ' to agents'}` : from ? `Came ${from}` : '';

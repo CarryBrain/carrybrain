@@ -14,7 +14,7 @@ export const TOOLS = {
   handoff: 'handoff',
   /** Read one skill's steps, or list skills and routines. */
   getSkill: 'get_skill',
-  /** Save skills (held for the user), or list a routine. */
+  /** Save skills, or list a routine (clean ones live, flagged ones held for the user). */
   saveSkill: 'save_skill',
 } as const;
 

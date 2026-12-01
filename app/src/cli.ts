@@ -45,8 +45,8 @@ const HELP = `carrybrain: one brain, shared by every agent you connect.
     removes the skill files it wrote (listed in .claude/skills/.carrybrain-skills.json).
 
   carrybrain import-skills <path>      Send SKILL.md files to CarryBrain: <path>/SKILL.md, <path>/*/SKILL.md or one file.
-                                      Each one waits for your OK on the Brain page (an agent token can't prove
-                                      you ran this). To import without the wait, use More → Import in the web UI.
+                                      Clean ones go live; anything flagged waits for your OK on the Brain page.
+                                      To import as your own, use More → Import in the web UI.
                                       Same --url / --token as sync.
 
 ${CLIENT_HELP}

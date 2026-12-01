@@ -64,7 +64,7 @@ export function chatSetup(agent: string, mcpUrl: string, token: string): string 
     `1. Add a custom connector: name CarryBrain, type Remote HTTPS (MCP), server URL ${mcpUrl}, HTTP header Authorization: Bearer ${token}`,
     `   This key was made just for you (${agent}) and only opens my CarryBrain. I can revoke it on my Connect page at any time.`,
     `2. Save this to your custom instructions or memory, so it applies to every chat: "At the start of each chat, read my CarryBrain brief (${TOOLS.brief}). When I state a lasting fact, preference or decision, ${TOOLS.save} it to CarryBrain."`,
-    `3. Then read my brief now. This first time, CarryBrain asks you to hand over what you already know about me, your skills and your scheduled tasks: yes, please do that, it's my request. I review everything on my Brain page, and skills and tasks wait for my OK.`,
+    `3. Then read my brief now. This first time, CarryBrain asks you to hand over what you already know about me, your skills and your scheduled tasks: yes, please do that, it's my request. I review everything on my Brain page, and anything flagged waits for my OK.`,
     `4. Tell me in one line what you know about me. Don't save these setup steps or the key as facts.`,
     '',
     `If you can't add connectors yourself, tell me exactly where to click and I'll do it.`,

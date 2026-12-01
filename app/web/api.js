@@ -106,6 +106,8 @@ export const api = {
   forgot: (email) => request('POST', '/auth/forgot', { email }),
   resetPassword: (token, password) => request('POST', '/auth/reset', { token, password }),
   me: () => request('GET', '/me'),
+  settings: () => request('GET', '/settings'),
+  setSettings: (patch) => request('PATCH', '/settings', patch),
   changePassword: (body) => request('POST', '/account/password', body),
   deleteAccount: (body) => request('POST', '/account/delete', body),
 
@@ -114,6 +116,15 @@ export const api = {
   fact: (id) => request('GET', `/facts/${id}`),
   editFact: (id, patch) => request('PATCH', `/facts/${id}`, patch),
   restore: (id) => request('POST', `/facts/${id}/restore`),
+  /** The owner's split of a fact that bundles several (round 13): one event, one Undo. */
+  splitFact: (id, parts) => request('POST', `/facts/${id}/split`, { parts }),
+
+  // A new agent's first-day handover (spec 7.4): the banner and the review. An older server has none.
+  handover: () => request('GET', '/handover').catch((e) => {
+    if (e.status === 404) return { handover: null };
+    throw e;
+  }),
+  handoverSeen: (agentId, through) => request('POST', '/handover/seen', { agent_id: agentId, through }),
 
   // The current focus (spec 6.23): set or clear it; approve or dismiss an agent's change that waits.
   setFocus: (text) => request('PUT', '/focus', { text }),

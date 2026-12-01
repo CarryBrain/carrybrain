@@ -187,10 +187,15 @@ describe('current focus', () => {
     expect(() => brain.setFocusByUser('use ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789')).toThrow();
   });
 
-  it('an agent sets it when none is set, and changes or clears its own at once', async () => {
-    expect(await brain.setFocusByAgent(claude, FOCUS)).toMatchObject({ status: 'saved' });
+  it('an agent only suggests a focus: it waits for the user, who approves it; the agent can clear its own', async () => {
+    const r = await brain.setFocusByAgent(claude, FOCUS);
+    expect(r).toMatchObject({ status: 'held' });
+    expect((r as any).reason).toMatch(/only you set it/);
+    expect(brain.focusState().focus).toBeNull();
+    brain.focusAction(r.id!, 'approve');
     expect(brain.focusState().focus).toMatchObject({ text: FOCUS, set_by: { agent_id: claude.id, name: 'Claude Code', kind: 'claude_code' } });
-    expect((await brain.setFocusByAgent(claude, 'Launch the beta on Monday')).status).toBe('saved');
+    expect((await brain.setFocusByAgent(claude, FOCUS)).status).toBe('saved'); // the same text: nothing to do
+    expect((await brain.setFocusByAgent(claude, 'Launch the beta on Monday')).status).toBe('held');
     expect((await brain.setFocusByAgent(claude, '')).status).toBe('cleared');
     expect(brain.focusState().focus).toBeNull();
     expect((await brain.setFocusByAgent(claude, '')).status).toBe('refused'); // nothing to clear
@@ -475,11 +480,13 @@ describe('MCP save: kind, why, project and focus; older calls unchanged', () => 
     expect(brain.getFact(d.id)).toMatchObject({ kind: 'decision', why: D1.why });
     const many = await call(c, { items: [FETCH] });
     expect(brain.getFact(many.results[0].id)).toMatchObject({ kind: 'lesson', project: 'carrybrain' });
-    expect((await call(c, { focus: FOCUS })).focus).toMatchObject({ status: 'saved' });
+    const held = (await call(c, { focus: FOCUS })).focus;
+    expect(held).toMatchObject({ status: 'held' });
+    brain.focusAction(held.id, 'approve');
     expect(brain.focusState().focus!.text).toBe(FOCUS);
     // Focus with a fact in one call.
     const both = await call(c, { focus: 'Launch on Monday', text: 'Launch checklist lives in LAUNCH.md', topic: 'projects' });
-    expect(both).toMatchObject({ status: 'saved', focus: { status: 'saved' } });
+    expect(both).toMatchObject({ status: 'saved', focus: { status: 'held' } });
     expect((await call(c, { focus: '' })).focus).toMatchObject({ status: 'cleared' });
     expect((await call(c, { kind: 'banana', text: 'x', topic: 'y' })).isError).toBe(true);
   });

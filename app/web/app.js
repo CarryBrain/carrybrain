@@ -9,6 +9,7 @@ import { renderDevice } from './device.js';
 import { renderMore } from './more.js';
 import { renderSkills } from './skills.js';
 import { renderRoutines } from './routines.js';
+import { renderReviewNew } from './handover.js';
 import { hideBanner, refreshBanner } from './restore.js';
 import { createNavigator, parseHash, runView } from './nav.js';
 import { AUTH_SCREENS, authGate, renderAuth } from './auth.js';
@@ -45,12 +46,21 @@ function go(hash, { replace = true } = {}) {
   if (replace) location.replace(hash); else location.hash = hash;
 }
 
+/** Dates in the brief follow the user's time zone: tell the brain this browser's, once, when it differs. Best effort. */
+async function syncTimeZone() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && (await api.settings()).timezone !== tz) await api.setSettings({ timezone: tz });
+  } catch { /* the brief stays in UTC */ }
+}
+
 /** Hosted: signed in (sign-in, the verify or reset link). Unconfirmed emails wait on check-email. */
 function enterApp(user, { welcome } = {}) {
   session.authenticated = true;
   session.user = user;
   if (!user?.email_verified) { go('#/check-email'); return; }
   refreshBanner();
+  syncTimeZone();
   go(takeReturn() ?? '#/brain');
   if (welcome) toast(welcome);
 }
@@ -114,7 +124,8 @@ async function render() {
   }
   // Skills and Routines live under the Brain tab (sidebar rows below the topics).
   const tab = ['brain', 'connect', 'more'].includes(screen) ? screen : 'brain';
-  const section = ['skills', 'routines'].includes(screen) ? screen : null;
+  // #/review-new: a new agent's handover, reviewed (spec 7.4).
+  const section = ['skills', 'routines', 'review-new'].includes(screen) ? screen : null;
   for (const a of topbar.querySelectorAll('.tab')) {
     const on = a.dataset.tab === tab;
     a.classList.toggle('is-active', on);
@@ -122,7 +133,7 @@ async function render() {
   }
   topbar.hidden = false;
   document.body.dataset.screen = tab;
-  const view = section === 'skills' ? renderSkills : section === 'routines' ? renderRoutines
+  const view = section === 'skills' ? renderSkills : section === 'routines' ? renderRoutines : section === 'review-new' ? renderReviewNew
     : { brain: renderBrain, connect: renderConnect, more: renderMore }[tab];
   const done = await runView({
     token, host: main, root: h('div', { class: 'view-root' }), view, ctx: { rest, session, account },
@@ -225,12 +236,13 @@ async function boot() {
   session.authenticated = !!s.authenticated;
   session.user = s.user ?? null;
   if (hosted()) {
-    if (session.authenticated && session.user?.email_verified) refreshBanner();
+    if (session.authenticated && session.user?.email_verified) { refreshBanner(); syncTimeZone(); }
     await render();
     return;
   }
   if (!s.authenticated) return showLogin();
   refreshBanner();
+  syncTimeZone();
   await render();
 }
 

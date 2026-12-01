@@ -28,8 +28,8 @@ ${CLIENT_HELP}
   The open handoff for the project (default: the repo folder name) goes at the top of the block.
 
   carrybrain import-skills <path>       Send SKILL.md files to CarryBrain: <path>/SKILL.md, <path>/*/SKILL.md or one file.
-                                        Each one waits for your OK on the Brain page (an agent token can't prove you
-                                        ran this). To import without the wait, use More → Import in the web UI.
+                                        Clean ones go live; anything flagged waits for your OK on the Brain page.
+                                        To import as your own, use More → Import in the web UI.
                                         Same --url / --token as sync.
 
   carrybrain --version                  Print the version

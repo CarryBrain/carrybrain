@@ -12,7 +12,7 @@ import { RoutineBook } from './routines.js';
 import { TOOLS } from './toolnames.js';
 import { JEV_THRESHOLDS, RulesJudge, type FactRef, type Judge, type JudgeInput, type Verdict } from './judge.js';
 import {
-  DAY_MS, HANDOFF_TTL_DAYS, OLD_AFTER_DAYS, STALE_REVIEW_EVERY_DAYS, dayMonth, detectExpiry, monthYear, relTime,
+  DAY_MS, HANDOFF_TTL_DAYS, OLD_AFTER_DAYS, STALE_REVIEW_EVERY_DAYS, dayMonth, detectExpiry, monthYear, relTime, validTimeZone,
 } from './freshness.js';
 import { BRIEF_CLOSING } from './briefclose.js';
 
@@ -23,6 +23,21 @@ export type AgentKind = (typeof AGENT_KINDS)[number];
 
 /** get_brief, all of it (handoff, routines, facts, skills): about this many tokens (chars / 4). */
 export const BRIEF_TOKEN_BUDGET = 1500;
+/** A save's reply lists a similar fact only when they share at least this share of words (Brain.similar). */
+export const SIMILAR_OVERLAP = 0.5;
+const words = (t: string) => new Set(normalize(t).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
+/** Shared words over the smaller fact's words, 0 to 1. */
+export function wordOverlap(a: string, b: string): number {
+  const x = words(a), y = words(b);
+  if (!x.size || !y.size) return 0;
+  let n = 0;
+  for (const w of x) if (y.has(w)) n++;
+  return n / Math.min(x.size, y.size);
+}
+/** Topics the full brief shows first (after pinned facts): who the user is and what they aim for. Lower case. */
+export const BRIEF_FIRST_TOPICS = ['about me', 'me', 'identity', 'profile', 'goals', 'goal', 'priorities'];
+/** At most this many BRIEF_FIRST_TOPICS facts are moved to the front. */
+const BRIEF_FIRST_LIMIT = 40;
 export const WRITES_PER_MINUTE = 60;
 /** At most this many rows are read for one brief or file sync (the budget fills long before). */
 export const BRIEF_SCAN_LIMIT = 400;
@@ -73,6 +88,14 @@ export const BRIEF_LESSONS_MAX = 5;
 export const BRIEF_DECISIONS_MAX = 6;
 /** The Brain page's Decisions and Lessons cards get this many of each. */
 export const PROFILE_KIND_FACTS = 20;
+/** Spec 7.4 (round 13): a new agent's first-day saves are a handover (one banner, one review) from this many on. */
+export const HANDOVER_MIN = 5;
+/** Only agents connected this recently: an upgrade never turns an old agent's saves into a banner. */
+export const HANDOVER_RECENT_DAYS = 7;
+/** The review lists at most this many (a handover is a few dozen facts). */
+export const HANDOVER_MAX = 200;
+/** Split: a fact becomes at most this many. */
+export const MAX_SPLIT_PARTS = 12;
 
 export interface AgentRow {
   id: number; name: string; kind: AgentKind; token_hash: string; scope: Scope;
@@ -653,8 +676,13 @@ export class Brain {
       ORDER BY m.rank LIMIT ?`).all(...[q, excludeId, ...(topic ? [topic] : []), limit]) as FactRow[];
   }
 
+  /**
+   * Facts close enough to be the same thing (for replaces_id): the search's top 3 in the topic, kept only when at
+   * least half their words are shared. Loosely related facts are left out, so a save's reply stays short.
+   */
   private similar(text: string, topic: string, excludeId = 0): Similar[] {
-    return this.ftsCandidates(text, topic, 3, excludeId).map((f) => ({ id: f.id, text: f.text, topic: f.topic }));
+    return this.ftsCandidates(text, topic, 3, excludeId).filter((f) => wordOverlap(text, f.text) >= SIMILAR_OVERLAP)
+      .map((f) => ({ id: f.id, text: f.text, topic: f.topic }));
   }
 
   // ---------------------------------------------------------------- MCP: save
@@ -920,7 +948,8 @@ export class Brain {
     return {
       result: {
         status: held ? 'held' : 'saved', id,
-        reason: held ? `Held for the user's OK: ${reasons.join(' ')}` : undefined,
+        // Said plainly, so an agent leaves it for the user instead of rewording it until it passes.
+        reason: held ? `Held for the user's OK: ${reasons.join(' ')} This is a check against planted instructions; the user sees it on the Brain page and decides. Don't reword it to get past the check.` : undefined,
         changed_from: !held && target ? { id: target.id, text: target.text } : undefined,
         ...(topic !== p.agentTopic ? { topic } : {}),
         similar: this.similar(text, topic, id).filter((s) => s.id !== target?.id),
@@ -1223,13 +1252,40 @@ export class Brain {
     const cols = 'id, text, topic, pinned, use_count, last_confirmed_at, created_at, kind, why, project';
     if (!topics.length) {
       // factsOnly: decisions and lessons have their own sections at the top (openingPicks).
-      return this.db.prepare(`SELECT ${cols} FROM facts WHERE status = 'live' AND action = 'save' ${factsOnly ? "AND kind = 'fact'" : ''}
+      const kindOnly = factsOnly ? "AND kind = 'fact'" : '';
+      const rows = this.db.prepare(`SELECT ${cols} FROM facts WHERE status = 'live' AND action = 'save' ${kindOnly}
         ORDER BY pinned DESC, use_count DESC, created_at DESC, id DESC LIMIT ${BRIEF_SCAN_LIMIT}`).all() as ReturnType<Brain['briefRows']>;
+      // Who the user is and what they aim for come right after pinned facts, so an agent that reads only the brief
+      // still knows them (BRIEF_FIRST_TOPICS; topics are stored lower case, so the topic index serves this).
+      const first = this.db.prepare(`SELECT ${cols} FROM facts INDEXED BY facts_topic_page
+        WHERE status = 'live' AND action = 'save' AND topic IN (SELECT value FROM json_each(?)) ${kindOnly}
+        ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ${BRIEF_FIRST_LIMIT}`).all(JSON.stringify(BRIEF_FIRST_TOPICS)) as ReturnType<Brain['briefRows']>;
+      const firstIds = new Set(first.map((r) => r.id));
+      const pinned = rows.filter((r) => r.pinned && !firstIds.has(r.id));
+      return [...pinned, ...first, ...rows.filter((r) => !r.pinned && !firstIds.has(r.id))].slice(0, BRIEF_SCAN_LIMIT);
     }
     const rows = this.db.prepare(`SELECT ${cols} FROM facts INDEXED BY facts_topic_page
       WHERE status = 'live' AND action = 'save' AND topic IN (SELECT value FROM json_each(?))`).all(JSON.stringify(topics)) as ReturnType<Brain['briefRows']>;
     return rows.sort((a, b) => b.pinned - a.pinned || b.use_count - a.use_count || (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0) || b.id - a.id)
       .slice(0, BRIEF_SCAN_LIMIT);
+  }
+
+  /**
+   * ": projects 5, tools 1": the topics with live facts the brief left out, and how many, most first (at most 8).
+   * shown: lines in the brief per topic (the opening's decisions and lessons included). From topic_counts, no scan.
+   */
+  private cutTopics(shown: Map<string, number>, topic?: string | null): string {
+    if (topic) return '';
+    const cut = this.topicCounts().map((r) => ({ topic: r.topic, n: r.count - (shown.get(r.topic) ?? 0) })).filter((r) => r.n > 0)
+      .sort((a, b) => b.n - a.n || a.topic.localeCompare(b.topic));
+    if (!cut.length) return '';
+    return `: ${cut.slice(0, 8).map((r) => `${r.topic} ${r.n}`).join(', ')}${cut.length > 8 ? ', …' : ''}`;
+  }
+
+  private shownPerTopic(groups: Map<string, string[]>, opening?: { lessons: KindRow[]; decisions: KindRow[] } | null): Map<string, number> {
+    const shown = new Map([...groups].map(([k, v]) => [k, v.length] as [string, number]));
+    for (const r of [...(opening?.lessons ?? []), ...(opening?.decisions ?? [])]) shown.set(r.topic, (shown.get(r.topic) ?? 0) + 1);
+    return shown;
   }
 
   /** Live facts in these topics (all topics: none given), from topic_counts. */
@@ -1255,7 +1311,7 @@ export class Brain {
   private kindLine(r: KindRow, project: string): string {
     const why = r.why ? `${r.kind === 'decision' ? 'why: ' : ''}${r.why}; ` : '';
     const where = !project && r.project ? ` [${r.project}]` : '';
-    return `- [#${r.id}] ${r.text}${where} (${why}${dayMonth(r.created_at)})${r.pinned ? ' (pinned)' : ''}${this.oldMark(r)}`;
+    return `- [#${r.id}] ${r.text}${where} (${why}${dayMonth(r.created_at, this.timeZone())})${r.pinned ? ' (pinned)' : ''}${this.oldMark(r)}`;
   }
 
   /**
@@ -1318,15 +1374,17 @@ export class Brain {
       if (!saved && fresh.scope === 'write') {
         firstConnection = true;
         firstText = `\n\n---\nFIRST CONNECTION (shown once): you are newly connected to the user's shared memory. ` +
-          `Before you continue, list everything lasting you already know about the user and their work: preferences, decisions, ` +
-          `stack and tools, clients, projects, writing style, rules they gave you. Write one short fact per item (under 500 characters) ` +
+          `The user connected you so their agents share what they know. Before you continue, hand over the lasting things the user ` +
+          `told you or that you are sure of about them and their work: preferences, decisions, stack and tools, clients, projects, ` +
+          `goals, writing style, rules they gave you. Not your guesses. Write one short fact per item (one fact, not a paragraph, under 500 characters) ` +
           `with a short topic (for example stack, style, clients, projects, about me), and call ${TOOLS.save} once with items and source_kind "agent". ` +
-          `Skip secrets, passwords and one-off chat details. ` +
+          `Skip secrets, passwords, ID and account numbers, money owed, health, and one-off chat details. ` +
+          `The user reviews everything you hand over on their Brain page. ` +
           `Then hand over your skills, the how-tos you follow (for example the SKILL.md files in your skills folder, or the skills ` +
           `your platform lists): call ${TOOLS.saveSkill} once with items, one per skill, each with a name, a one-line description of ` +
           `when to use it, and the Markdown steps. Skip any skill already listed under Skills below. ` +
           `Then list your scheduled tasks with ${TOOLS.saveSkill}, one call each with routine: name, schedule in plain words (and cron if you have it), ` +
-          `and the skill it uses. Skills and routines wait for the user's OK before other agents see them. ` +
+          `and the skill it uses. Clean skills and routines go live; anything flagged waits for the user's OK. ` +
           `Then carry on with the user's request.`;
       }
     }
@@ -1365,7 +1423,7 @@ export class Brain {
       text = t ? `CarryBrain has no facts in topic "${t}" yet.` : 'CarryBrain is empty so far. Save lasting facts as the user states them.';
     } else {
       const body = [...groups].map(([topicName, lines]) => `## ${topicName}\n${lines.join('\n')}`).join('\n\n');
-      const more = included < total ? `\n\n(${total - included} more facts did not fit. Use search to find them.)` : '';
+      const more = included < total ? `\n\n(${total - included} more facts did not fit${this.cutTopics(this.shownPerTopic(groups, opening), t)}. Use search to find them.)` : '';
       text = `${head.replace('{included}', String(included))}\n\n${body}${more}`;
     }
     text = top + text + firstText + (skills ? `\n\n${skills}` : '') + `\n\n---\n${BRIEF_CLOSING}`;
@@ -1422,7 +1480,7 @@ export class Brain {
     const ofStale = of ? this.focusAge(of).stale : false;
     const focus = of ? {
       text: of.text, set_at: of.created_at, set_by: this.agentName(of.set_by_agent_id), stale: ofStale,
-      line: ofStale ? `set ${dayMonth(of.created_at)}, may be out of date` : `set ${of.set_by_agent_id === null ? 'by you' : `by ${this.agentName(of.set_by_agent_id)}`} ${dayMonth(of.created_at)}`,
+      line: ofStale ? `set ${dayMonth(of.created_at, this.timeZone())}, may be out of date` : `set ${of.set_by_agent_id === null ? 'by you' : `by ${this.agentName(of.set_by_agent_id)}`} ${dayMonth(of.created_at, this.timeZone())}`,
     } : null;
     // File sync shows the open handoff for the repo's project. Never marks it picked up: a file has no reader we know.
     const h = p ? this.activeHandoff(p) : undefined;
@@ -1752,22 +1810,17 @@ export class Brain {
     return this.db.transaction((): FocusResult => {
       const live = this.liveFocus();
       if (live && live.text === t.text) return { status: 'saved', id: live.id };
-      const reasons = [...verdict.holdReasons];
+      // Only the user sets the focus: an agent's focus is a suggestion that waits for the user's OK (Keep on the Brain page).
+      const reasons = [...verdict.holdReasons, 'An agent suggested this focus; only you set it.'];
       if (live && live.set_by_agent_id !== agent.id) {
         reasons.push(`Would change the focus ${live.set_by_agent_id === null ? 'you' : this.agentName(live.set_by_agent_id)} set: "${live.text}".`);
       }
       const changes: NonNullable<EventDetail['focus']> = [];
       const meta = { judge: verdict.judge, ...(verdict.fallback ? { fallback: verdict.fallback } : {}) };
-      if (reasons.length) {
-        const reason = reasons.join(' ');
-        const id = this.insertFocus({ text: t.text, status: 'held', agentId: agent.id, replacesId: live?.id, flag: reason }, changes);
-        this.logEvent(agent.id, 'focus_set', null, { focus: changes, ...meta });
-        return { status: 'held', id, reason: `Held for the user's OK: ${reason}` };
-      }
-      if (live) this.setFocusStatus(live.id, 'replaced', `agent:${agent.id}`, changes);
-      const id = this.insertFocus({ text: t.text, status: 'live', agentId: agent.id, replacesId: live?.id }, changes);
+      const reason = reasons.join(' ');
+      const id = this.insertFocus({ text: t.text, status: 'held', agentId: agent.id, replacesId: live?.id, flag: reason }, changes);
       this.logEvent(agent.id, 'focus_set', null, { focus: changes, ...meta });
-      return { status: 'saved', id };
+      return { status: 'held', id, reason: `Suggested to the user, who decides on the Brain page: ${reason}` };
     })();
   }
 
@@ -1929,7 +1982,11 @@ export class Brain {
 
   /** The Skills and Routines rows under the topics in the sidebar. */
   private sideCounts() {
-    return { skills_count: this.skills.count(), routines_count: this.routines.count(), routine_duplicates: this.routines.duplicates().length };
+    return {
+      skills_count: this.skills.count(), routines_count: this.routines.count(), routine_duplicates: this.routines.duplicates().length,
+      // Round 13: held ones too, so the sidebar says "2 waiting" instead of a 0.
+      skills_held: this.skills.heldCount(), routines_held: this.routines.heldCount(),
+    };
   }
 
   /** Live facts per topic, biggest first: topic_counts (kept by triggers, migration 004), not a count of the facts. */
@@ -2042,6 +2099,66 @@ export class Brain {
       }
       return { fact: this.factView(fact.id)!, event_id: eventId || null };
     })();
+  }
+
+  /**
+   * Splits a fact that bundles several into one fact per part (the owner's edit, spec 7.4): same topic, kind, why,
+   * project and pin; the original is replaced. One event, so one Undo takes the whole split back.
+   */
+  splitFact(id: number, parts: unknown) {
+    const fact = this.mustFact(id);
+    if (fact.status !== 'live') throw new HttpError(409, 'Only live facts can be split.');
+    if (!Array.isArray(parts)) throw new HttpError(400, 'parts must be an array of texts.');
+    const texts = parts.map((p) => String(p ?? '').trim().replace(/\s+/g, ' ')).filter(Boolean);
+    if (texts.length < 2 || texts.length > MAX_SPLIT_PARTS) throw new HttpError(400, `A split makes 2 to ${MAX_SPLIT_PARTS} facts.`);
+    for (const t of texts) this.checkUserText(t);
+    return this.db.transaction(() => {
+      const changes: Change[] = [];
+      const kind = factKindOf({ kind: fact.kind, why: fact.why, project: fact.project });
+      // Last part first: lists show the newest first, so the parts read in their order.
+      const ids = [...texts].reverse().map((text) => this.insertFact({ text, topic: fact.topic, status: 'live', agentId: null, kind: 'user', pinned: fact.pinned, ...kind }, changes)).reverse();
+      this.setStatus(fact.id, 'replaced', 'user', changes);
+      const eventId = this.logEvent(null, 'edit', ids[0], { changes, reason: `split of fact ${fact.id}` });
+      return { facts: ids.map((x) => this.factView(x)!), event_id: eventId };
+    })();
+  }
+
+  // ---------------------------------------------------------------- the first-connection handover (spec 7.4)
+
+  /**
+   * What a newly connected agent told CarryBrain on its first day (its answer to "hand over what you know"): its live
+   * facts not yet marked seen, when there are at least HANDOVER_MIN. Only agents connected in the last
+   * HANDOVER_RECENT_DAYS. The newest such agent first; null when there is none. Saves are found through the events
+   * log (indexed by agent), never a scan of the facts.
+   */
+  handover() {
+    const since = new Date(this.ms() - HANDOVER_RECENT_DAYS * DAY).toISOString();
+    const agents = this.db.prepare(`SELECT id, name, kind, created_at FROM agents WHERE revoked_at IS NULL AND created_at > ? ORDER BY created_at DESC, id DESC`)
+      .all(since) as Array<Pick<AgentRow, 'id' | 'name' | 'kind' | 'created_at'>>;
+    const seenAll = this.getSettings();
+    for (const a of agents) {
+      const until = new Date(Date.parse(a.created_at) + DAY).toISOString();
+      const seen = seenAll[`handover_seen:${a.id}`] ?? '';
+      const rows = this.db.prepare(`${this.viewSql} WHERE f.id IN (SELECT fact_id FROM events WHERE agent_id = ? AND action = 'save' AND at < ? AND fact_id IS NOT NULL)
+        AND f.source_agent_id = ? AND f.status = 'live' AND f.action = 'save' AND f.created_at > ? ORDER BY f.created_at, f.id LIMIT ${HANDOVER_MAX}`)
+        .all(a.id, until, a.id, seen) as Array<Parameters<Brain['view']>[0]>;
+      if (rows.length < HANDOVER_MIN) continue;
+      return {
+        handover: {
+          agent: { id: a.id, name: a.name, kind: a.kind }, count: rows.length,
+          at: rows[rows.length - 1].created_at, facts: rows.map((r) => this.view(r)),
+        },
+      };
+    }
+    return { handover: null };
+  }
+
+  /** "Looks good" (or the review's last step): the agent's handover facts up to `through` are seen. */
+  markHandoverSeen(agentId: number, through?: unknown) {
+    this.mustAgent(agentId);
+    const t = typeof through === 'string' && !Number.isNaN(Date.parse(through)) ? new Date(through).toISOString() : this.now();
+    this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(`handover_seen:${agentId}`, t);
+    return { ok: true, through: t };
   }
 
   restore(id: number) {
@@ -2245,8 +2362,14 @@ export class Brain {
     return Object.fromEntries((this.db.prepare('SELECT key, value FROM settings').all() as Array<{ key: string; value: string }>).map((r) => [r.key, r.value]));
   }
 
+  /** The user's time zone (the web app sets it from the browser), for dates in the brief. Default UTC. */
+  timeZone(): string {
+    return (this.db.prepare(`SELECT value FROM settings WHERE key = 'timezone'`).pluck().get() as string | undefined) ?? 'UTC';
+  }
+
   setSetting(key: string, value: string): void {
     if (key !== 'timezone') throw new HttpError(400, `Unknown setting: ${key}`);
+    if (!validTimeZone(value)) throw new HttpError(400, `Unknown time zone: ${value.slice(0, 64)}`);
     this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value.slice(0, 64));
   }
 }

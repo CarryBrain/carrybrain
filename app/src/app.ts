@@ -307,7 +307,7 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
    * Small REST surface for agent tokens (used by `carrybrain sync`). Same bearer token as /mcp.
    *   GET  /agent/brief?topic=a&project=p  facts (and the project's open handoff) for AGENTS.md / CLAUDE.md, with an ETag
    *   POST /agent/pull {items:[...]}       lines typed into the synced block: saved like save with items, through the configured judge, stored as source_kind agent (via file_sync)
-   *   POST /agent/skills {items:[...]}     carrybrain import-skills: SKILL.md files, through the skill checks, always held (via file_import)
+   *   POST /agent/skills {items:[...]}     carrybrain import-skills: SKILL.md files, through the skill checks; clean live, flagged held (via file_import)
    *   GET  /agent/brief?format=text&project=p[&via=hook&client=c]  carrybrain brief --hook: the get_brief text (spec 6.21)
    *   POST /agent/import-drafts {files:[...]}  carrybrain scan: a draft for the owner's preview, never facts (spec 6.22)
    */
@@ -372,9 +372,9 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
     }
     if (path === '/skills' && method === 'POST') {
       // carrybrain import-skills: SKILL.md files sent with an agent token. The token can't prove the owner ran the
-      // command (any agent with a write token can call this), so every skill is held for the owner's OK, new and
-      // clean ones included. Stored as source_kind 'agent' with via 'file_import', after the secret, marker and skill
-      // judge checks (see src/skills.ts). The owner's own import is POST /api/import, from a signed-in session.
+      // command (any agent with a write token can call this), so they follow an agent's skill rules: clean ones go
+      // live, flagged ones and changes to the owner's or another agent's skills wait for the owner's OK. Stored as
+      // source_kind 'agent' with via 'file_import', after the secret, marker and skill judge checks (see src/skills.ts). The owner's own import is POST /api/import, from a signed-in session.
       if (!isJsonContentType(req.headers.get('content-type'))) throw new HttpError(415, 'Send JSON (Content-Type: application/json).');
       const body = await readJson(req);
       if (!Array.isArray(body.items)) throw new HttpError(400, 'items must be an array.');
@@ -493,6 +493,11 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
       if (method === 'PATCH') return json(200, brain.editFact(id(m), pick(body, ['text', 'topic', 'pinned', 'status', 'type', 'why', 'project'])));
     }
     if ((m = path.match(/^\/facts\/(\d+)\/restore$/)) && method === 'POST') return json(200, brain.restore(id(m)));
+    if ((m = path.match(/^\/facts\/(\d+)\/split$/)) && method === 'POST') return json(200, brain.splitFact(id(m), body.parts));
+
+    // A new agent's first-day handover (spec 7.4): one banner and one review, until the owner marks it seen.
+    if (path === '/handover' && method === 'GET') return json(200, brain.handover());
+    if (path === '/handover/seen' && method === 'POST') return json(200, brain.markHandoverSeen(Number(body.agent_id), body.through));
 
     // The current focus (spec 6.23): the owner sets or clears it; agents' changes that wait are approved or dismissed.
     if (path === '/focus') {

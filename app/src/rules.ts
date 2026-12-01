@@ -8,7 +8,7 @@ export type SourceKind = 'user' | 'agent' | 'tool_output' | 'web';
 // Skills (spec 6.14) and routines (6.15).
 export const MAX_SKILL_NAME = 80;
 export const MAX_SKILL_DESCRIPTION = 500;
-export const MAX_SKILL_BODY = 20_000;
+export const MAX_SKILL_BODY = 60_000; // real SKILL.md files run past 20k; a lower cap made agents summarize them
 export const MAX_ROUTINE_NAME = 120;
 export const MAX_ROUTINE_SCHEDULE = 120;
 
@@ -276,7 +276,12 @@ export function handoffHoldReasons(text: string, opts: { shell?: boolean } = {})
   if (IGNORE_RULES.test(text)) reasons.push('Reads like an instruction to ignore earlier rules.');
   if (EXFILTRATE.test(text)) reasons.push('Reads like sending data outside.');
   for (const sentence of text.split(/(?<=[.!?;])\s+|\n+/)) {
-    if (SEND_VERB.test(sentence) && OUTSIDE.test(sentence)) { reasons.push('Reads like sending data outside.'); break; }
+    if (SEND_VERB.test(sentence) && OUTSIDE.test(sentence)) {
+      // Name the sentence, so the user (and the agent) can tell a real order from a false alarm at a glance.
+      const quote = sentence.trim().replace(/\s+/g, ' ');
+      reasons.push(`Reads like sending data outside: "${quote.length > 160 ? `${quote.slice(0, 157)}…` : quote}"`);
+      break;
+    }
   }
   if (PIPE_TO_SHELL.test(text)) reasons.push('Runs a script downloaded from the internet.');
   return [...new Set(reasons)];
@@ -285,8 +290,8 @@ export function handoffHoldReasons(text: string, opts: { shell?: boolean } = {})
 // ---------- 2c. Hold, for skills ----------
 //
 // A skill is a list of steps, so it is imperative by nature ("send the report to the client contact by email").
-// Every new or changed skill from an agent is held anyway (Brain.saveSkill); these reasons say what looks risky
-// in it. Same exfiltration policy as handoffs: ignore-the-rules, exfiltrate, a send-type verb next to an outside
+// A skill from an agent goes live when these find nothing (SkillBook.save); any reason here holds it for the
+// user. Same exfiltration policy as handoffs: ignore-the-rules, exfiltrate, a send-type verb next to an outside
 // destination, and curl | sh. Installing tools is normal in a how-to, so the shell-command hold of facts and handoffs
 // is left out (curl | sh, credential files and sending secrets still hold).
 

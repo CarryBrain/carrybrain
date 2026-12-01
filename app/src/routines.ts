@@ -1,6 +1,8 @@
 // Routines (spec 6.15): what happens when, and which agent does it. CarryBrain keeps the list; it never runs anything.
 //
-// - An agent's routine (save_skill with routine) is always held for the user's OK (like skills). Secrets and file markers are refused.
+// - An agent's routine (save_skill with routine) is listed at once when clean. It is held for the user's OK when the checks
+//   flag it, when it changes a routine someone else listed, or when it names another agent as the runner. Secrets and
+//   file markers are refused.
 // - "Move to…" (the user): sets handoff_to_agent_id. The new agent sees "Set up this routine…" in get_brief and
 //   get_skill's routines list, sets it up in its own scheduler and calls handoff with routine_id. Only then does it become the owner,
 //   and the old owner's next brief says "Stop running: … (moved to X)". The old owner keeps running it until the new
@@ -39,7 +41,7 @@ const GUARD = ['status', 'owner_agent_id', 'handoff_to_agent_id'] as const;
 
 /** How long "Stop running" stays in the routines list (get_skill) after the agent was first told. */
 const STOP_LIST_DAYS = 7;
-const AGENT_HOLD = 'New routine from an agent: waits for your OK.';
+const AGENT_HOLD = 'Routine from an agent that needs a look.';
 
 export class RoutineBook {
   constructor(private readonly b: Brain) {}
@@ -144,7 +146,12 @@ export class RoutineBook {
     return agent.id;
   }
 
-  /** save_skill with routine: always held for the user's OK. The same routine again (same owner, name and schedule) is "already known". */
+  /**
+   * save_skill with routine. A clean one (the agent's own, nothing flagged) is listed at once, like a clean fact; one
+   * that changes a routine someone else listed, names another agent as runner, or trips a check waits for the user.
+   * replaces_id may name a live routine or the agent's own held one (to correct it before the user looks). The same
+   * routine again (same owner, name and schedule) is "already known".
+   */
   save(agent: AgentRow, input: RoutineInput, opts: { skipRateLimit?: boolean } = {}): RoutineSaveResult {
     this.b.requireWrite(agent);
     if (!opts.skipRateLimit && !this.b.rateLimit(agent)) return { status: 'refused', reason: 'Too many writes. Try again shortly.' };
@@ -165,7 +172,10 @@ export class RoutineBook {
     let target: RoutineRow | undefined;
     if (input.replaces_id !== undefined && input.replaces_id !== null) {
       target = this.get(Number(input.replaces_id));
-      if (!target || target.status !== 'live') return { status: 'refused', reason: `replaces_id ${input.replaces_id} is not a live routine. Call ${TOOLS.getSkill} without a name for current ids.` };
+      const ownHeld = target?.status === 'held' && target.source_agent_id === agent.id;
+      if (!target || (target.status !== 'live' && !ownHeld)) {
+        return { status: 'refused', reason: `replaces_id ${input.replaces_id} is not a live routine or one of yours that waits. Call ${TOOLS.getSkill} without a name for current ids.` };
+      }
     }
     const owner = this.resolveOwner(agent, input.owner);
     const skill = this.resolveSkill(input.skill);
@@ -176,17 +186,32 @@ export class RoutineBook {
     if (same) {
       return { status: same.status === 'live' ? 'saved' : 'held', id: same.id, merged: true, reason: same.status === 'live' ? 'Already known: the same routine is listed.' : same.flag_reason ?? AGENT_HOLD };
     }
-    const reasons = [AGENT_HOLD, ...handoffHoldReasons(all)];
-    if (target) reasons.push(`Would change "${target.name}" (${target.schedule}).`);
+    const reasons = [...handoffHoldReasons(all)];
+    // Correcting a held one: what it would change is the live routine that one replaces.
+    const prior = target?.status === 'held' ? (target.replaces_id ? this.get(target.replaces_id) : undefined) : target;
+    // Yours to change only if you listed it, you still run it and it isn't being moved (the user may have moved it).
+    const yours = prior && prior.source_agent_id === agent.id && prior.owner_agent_id === agent.id && prior.handoff_to_agent_id === null;
+    if (prior?.status === 'live' && !yours) reasons.push(`Would change "${prior.name}" (${prior.schedule}).`);
     if (owner !== agent.id) reasons.push(`Says ${this.agentRef(owner).name} runs it.`);
     return this.db.transaction((): RoutineSaveResult => {
       const at = this.b.now();
+      const changes: NonNullable<EventDetail['routines']> = [];
+      // The agent's own held version it corrects steps aside; the corrected one takes its place.
+      const replaces = prior?.id ?? null;
+      if (target?.status === 'held') this.patch(target, { status: 'replaced' }, changes, `agent:${agent.id}`);
+      const live = !reasons.length;
+      if (live && replaces) {
+        const t = this.get(replaces);
+        if (t?.status === 'live') this.patch(t, { status: 'replaced', handoff_to_agent_id: null, handoff_at: null }, changes, `agent:${agent.id}`);
+      }
+      const flag = live ? null : [AGENT_HOLD, ...reasons].join(' ');
       const id = Number(this.db.prepare(`
         INSERT INTO routines (name, norm, schedule, cron, skill_id, owner_agent_id, status, source_agent_id, replaces_id, flag_reason, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'held', ?, ?, ?, ?)`).run(name, norm, schedule, cron, skill.root, owner, agent.id, target?.id ?? null, reasons.join(' '), at).lastInsertRowid);
-      const detail: EventDetail = { routines: [{ id, before: { status: 'forgotten' }, after: { status: 'held' } }] };
-      this.b.logEvent(agent.id, 'routine_save', null, detail);
-      return { status: 'held', id, reason: `Held for the user's OK: ${reasons.join(' ')}`, ...(skill.note ? { note: skill.note } : {}) };
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(name, norm, schedule, cron, skill.root, owner, live ? 'live' : 'held', agent.id, replaces, flag, at).lastInsertRowid);
+      changes.push({ id, before: { status: 'forgotten' }, after: { status: live ? 'live' : 'held' } });
+      this.b.logEvent(agent.id, 'routine_save', null, { routines: changes });
+      const note = skill.note ? { note: skill.note } : {};
+      return live ? { status: 'saved', id, ...note } : { status: 'held', id, reason: `Held for the user's OK: ${flag}`, ...note };
     })();
   }
 

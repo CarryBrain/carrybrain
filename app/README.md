@@ -155,12 +155,12 @@ The server instructions tell agents to call `handoff` when they're about to run 
 
 How you do things, so a new agent works the way the others do. A skill is a name, a one-line "use when", and Markdown steps (the `SKILL.md` shape). Every version is kept.
 
-- **From an agent** (`save_skill`): always held for your OK in "needs a look" (name, description and steps; Dismiss is the default, Approve makes it live). Skills are instructions by nature, which is what a planted attack looks like. The judge adds what looks risky to the reason (the handoff exfiltration rules; with Jev, one extra Noul). The same name as a live skill, or (with Jev) the same task, is offered as an update to it, never a second copy.
+- **From an agent** (`save_skill`): a clean skill goes live at once, and so does an agent's update to its own skill (the new version replaces the old one; Undo takes it back). It is held for your OK in "needs a look" (name, description and steps; Dismiss is the default, Approve makes it live) when the judge flags it (the handoff exfiltration rules: a send-type verb with an outside destination, "ignore earlier rules", `curl | sh`, credential files; with Jev, one extra Noul), or when it would update a skill you or another agent wrote. The same name as a live skill, or (with Jev) the same task, is offered as an update to it, never a second copy.
 - **From you** (Brain → Skills → New skill, or Edit): live at once. Secrets and CarryBrain file markers are refused. Pasting a whole `SKILL.md` into Steps fills the name and description.
 - **In the brief:** `get_brief` ends with `## Skills` and the names and one-liners only (progressive loading); `get_skill` returns the steps.
 - **First connection:** the one-time hand-over also asks the agent for its skills (`save_skill` with `items`) and its scheduled tasks (`save_skill` with `routine`).
 - **Versions:** Versions on a skill lists v1, v2…; Restore any of them. Edit, Restore, Forget, Approve and Dismiss can all be undone from the toast.
-- **`carrybrain import-skills <path>`** sends `<path>/SKILL.md`, `<path>/*/SKILL.md` or one file through `POST /agent/skills`. *Decision:* the request carries an agent token, which can't prove you ran the command (any agent with a write token could call the route), so **every skill it sends is held** for your OK in "needs a look", new and clean ones included. They are stored as `source_kind: agent` with `via: file_import` (never as user-written) and get the secret, marker and skill-judge checks first. The same content as a live skill is "already known" and adds nothing. To import skills without the wait, use **More → Import** in the web UI (below), where a signed-in session proves it's you.
+- **`carrybrain import-skills <path>`** sends `<path>/SKILL.md`, `<path>/*/SKILL.md` or one file through `POST /agent/skills`. *Decision:* the request carries an agent token, which can't prove you ran the command (any agent with a write token could call the route), so these follow an agent's skill rules: clean ones go live, flagged ones and changes to your or another agent's skills wait for your OK in "needs a look". They are stored as `source_kind: agent` with `via: file_import` (never as user-written) and get the secret, marker and skill-judge checks first. The same content as a live skill is "already known" and adds nothing. To import skills as your own, use **More → Import** in the web UI (below), where a signed-in session proves it's you.
 - **From the Import screen** (More → Import, `POST /api/import`): a `SKILL.md` with `name` and `description` in its frontmatter becomes one skill candidate. Each is ticked one by one in the preview; ticked ones go live like a skill you write (`source_kind: user`, `via: import`), except that the skill judge still runs and anything instruction-like or exfiltration-like is held. The same name as a live skill becomes a new version of it.
 
 ### Import (move my memory)
@@ -176,7 +176,7 @@ More → Import brings in what another AI or your files already know. Two ways i
 
 What happens when, and which agent does it. CarryBrain keeps the list; it never runs anything.
 
-- **Saving:** a routine from an agent (`save_skill` with `routine`) is always held. The same routine again is "already known".
+- **Saving:** a clean routine from an agent (`save_skill` with `routine`) is listed at once. It is held for your OK when the checks flag it, when it changes a routine another agent (or you) listed, or when it names another agent as the runner. `replaces_id` may point at the agent's own held routine to correct it (the old held one is replaced). The same routine again is "already known".
 - **Move to…:** on the Routines page (or the Connect step "Grok Bot runs 3 routines. Move any to OpenBot?"). The routine gets `handoff_to_agent_id` and shows "Moving to OpenBot…". OpenBot's `get_brief` and the routines list (`get_skill` without a name) say "Set up this routine…"; it adds it to its own scheduler and calls `handoff` with `routine_id`. Only then does it become the owner, and Grok Bot's next brief says `Stop running: … (moved to OpenBot)` (once; the routines list keeps it for 7 days). The old owner keeps running it until the new one is set up, so nothing is skipped, and it's told to stop as soon as the new one runs it.
 - **Duplicates:** two live routines with the same skill (or name) and the same cron (or schedule wording) on different agents show "Two agents run … · Fix". Fix picks which agent keeps it; the others are removed and told to stop.
 - Removing a routine tells its agent to stop. Every action can be undone.
@@ -424,7 +424,7 @@ Phases 3b and 3c additions:
 | `GET /api/review` | Items can also be `kind: "skill"` (with `update_of`) and `kind: "routine"`. |
 | `GET /api/brain` | Also `skills_count`, `routines_count`, `routine_duplicates`. `GET /api/agents`: also `skills_count`, `routines_count`. |
 | `GET /agent/brief` | Also `skills: [{ id, name, slug, description, body, version, updated_at, hash }]` (in the ETag). `?skills_have=<hash>,<hash>`: those skills come without `body` (the client has their steps). |
-| `POST /agent/skills` `{ items: [{ name, description, body }] }` | `carrybrain import-skills` (see Skills): every skill is held. |
+| `POST /agent/skills` `{ items: [{ name, description, body }] }` | `carrybrain import-skills` (see Skills): clean ones live, flagged ones held. |
 | `GET /api/export` | Markdown adds `# Skills` and `# Routines`; JSON adds `skills` and `routines` (every version and status). |
 
 Phase 4 additions (Import):

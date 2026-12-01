@@ -2,13 +2,13 @@
 //
 // A skill is a name, a one-line "use when", and Markdown steps. Every version is a row; versions of one skill share
 // root_id, and at most one version per root is live. The rules:
-//   - From an agent (save_skill): every new or changed skill is held for the user's OK. Secrets and file markers are
-//     refused. The judge (rules, or Jev when configured) adds what looks risky to the hold reason, and with Jev a
-//     skill that means the same as a live one is offered as an update to it. The same name is always an update.
+//   - From an agent (save_skill): a clean skill goes live at once, and so does the agent's update to its own skill.
+//     It is held for the user's OK when the judge (rules, or Jev when configured) flags it, or when it would update a
+//     skill the user or another agent wrote. Secrets and file markers are refused. With Jev a skill that means the same
+//     as a live one is offered as an update to it. The same name is always an update.
 //   - From the user (the web UI): live at once. Secrets and markers are refused.
-//   - From `carrybrain import-skills` (POST /agent/skills, an agent token, via 'file_import'): always held, new and
-//     clean ones included. An agent token can't prove the owner ran the command (any agent holding a write token
-//     can call the route), so these wait like any agent's skill. Stored as source_kind 'agent', never 'user'.
+//   - From `carrybrain import-skills` (POST /agent/skills, an agent token, via 'file_import'): the same rules as any
+//     agent's skill (an agent token can't prove the owner ran the command). Stored as source_kind 'agent', never 'user'.
 //   - From the owner's Import screen (POST /api/import, a signed-in session, via 'import'): live like a skill the
 //     owner writes, but the judge still runs, and a skill it finds risky (instruction-like, exfiltration) is held.
 // get_brief ends with the live skill names and one-liners; get_skill returns the steps.
@@ -56,8 +56,8 @@ export const BRIEF_SKILLS = 40;
 /** A skill's one-liner in the brief is cut to this many characters (get_skill without a name has the full one). */
 export const BRIEF_SKILL_DESCRIPTION = 120;
 
-const AGENT_HOLD = 'New skill from an agent. Skills are instructions every agent follows, so they wait for your OK.';
-const IMPORT_HOLD = 'Imported from a SKILL.md with an agent token. Skills are instructions every agent follows, so they wait for your OK.';
+const AGENT_HOLD = 'Skill from an agent that needs a look. Skills are instructions every agent follows.';
+const IMPORT_HOLD = 'Imported from a SKILL.md with an agent token, and it needs a look. Skills are instructions every agent follows.';
 
 export class SkillBook {
   constructor(private readonly b: Brain) {}
@@ -245,20 +245,37 @@ export class SkillBook {
       if (target && this.get(target.id)?.status !== 'live') target = this.liveInRoot(target.root_id) ?? this.liveBySlug(c.slug);
       if (!target && verdict.sameAs !== undefined && this.get(verdict.sameAs)?.status === 'live') target = this.get(verdict.sameAs);
       const reasons: string[] = [];
-      if (target) {
-        const by = target.source_agent_id === null ? 'you' : this.names().get(target.source_agent_id)?.name ?? 'another agent';
-        reasons.push(`Would update "${target.name}" (v${this.version(target)}), which ${by === 'you' ? 'you' : by} wrote.`);
+      // An agent updates its own skill freely; changing a skill you or another agent wrote waits for you.
+      // A different live skill with the same name (replaces_id named another one) is replaced too, so it counts as well.
+      const bySlug = this.liveBySlug(c.slug);
+      for (const other of [target, bySlug?.id === target?.id ? undefined : bySlug]) {
+        if (!other || other.source_agent_id === agent.id) continue;
+        const by = other.source_agent_id === null ? 'you' : this.names().get(other.source_agent_id)?.name ?? 'another agent';
+        reasons.push(`Would update "${other.name}" (v${this.version(other)}), which ${by} wrote.`);
       }
       reasons.push(...verdict.holdReasons);
-      // Every skill from an agent token waits, import-skills included: the token can't prove the owner ran it.
-      const flag = [opts.via === 'file_import' ? IMPORT_HOLD : AGENT_HOLD, ...reasons].join(' ');
+      // Only a full check may put a skill live: when the configured judge (Jev) failed and the rules stood in, it waits.
+      if (verdict.fallback && !reasons.length) reasons.push('The skill check could not run fully, so this one waits.');
 
       const changes: StatusChange[] = [];
-      // An older pending version of the same skill from this agent is superseded, so only the newest waits.
+      // An older pending version of the same skill from this agent is superseded, so only the newest counts.
       for (const p of pending) this.setStatus(p.id, 'replaced', `agent:${agent.id}`, changes);
+      const detail = (): EventDetail => ({ skills: changes, judge: verdict.judge, ...(verdict.fallback ? { fallback: verdict.fallback } : {}), ...(opts.via ? { via: opts.via } : {}) });
+
+      if (!reasons.length) {
+        // Clean (the rules and the configured judge, Jev on hosted, found nothing): live at once, like a clean fact.
+        // Undo on the Brain page takes it back.
+        for (const other of [target, this.liveBySlug(c.slug)]) {
+          if (other && this.get(other.id)?.status === 'live') this.setStatus(other.id, 'replaced', `agent:${agent.id}`, changes);
+        }
+        const id = this.insert({ ...c, status: 'live', agentId: agent.id, kind: 'agent', via: opts.via ?? null, replaces: target ?? null }, changes);
+        this.b.logEvent(agent.id, 'skill_save', null, detail());
+        return { status: 'saved', id, name: c.name, ...(target ? { update_of: { id: target.id, name: target.name } } : {}) };
+      }
+
+      const flag = [opts.via === 'file_import' ? IMPORT_HOLD : AGENT_HOLD, ...reasons].join(' ');
       const id = this.insert({ ...c, status: 'held', agentId: agent.id, kind: 'agent', via: opts.via ?? null, replaces: target ?? null, flag }, changes);
-      const detail: EventDetail = { skills: changes, judge: verdict.judge, ...(verdict.fallback ? { fallback: verdict.fallback } : {}), ...(opts.via ? { via: opts.via } : {}) };
-      this.b.logEvent(agent.id, 'skill_save', null, detail);
+      this.b.logEvent(agent.id, 'skill_save', null, detail());
       return {
         status: 'held', id, name: c.name, reason: `Held for the user's OK: ${flag}`,
         ...(target ? { update_of: { id: target.id, name: target.name } } : {}),

@@ -33,7 +33,7 @@ For a self-hosted brain, add its address: `npx @carrybrain/cli setup --url http:
 | `carrybrain sync` | Writes your brain into `AGENTS.md` and `CLAUDE.md` at the repo root, between two markers. `--watch`, `--pull`, `--check`. |
 | `carrybrain status` | Per agent: found, connected, reads every session. |
 | `carrybrain uninstall [agent...]` | Removes exactly what install added. |
-| `carrybrain import-skills <path>` | Sends `SKILL.md` files to CarryBrain. Each waits for your OK on the Brain page. |
+| `carrybrain import-skills <path>` | Sends `SKILL.md` files to CarryBrain. Clean ones go live; anything flagged waits for your OK on the Brain page. |
 | `carrybrain --version`, `--help` | The version, and every command with its options. |
 
 Agents `install` can also name: `devin`, `cline`, `antigravity`, `claude-desktop`, `grok`, `openbot`. For those it prints the steps and changes nothing.

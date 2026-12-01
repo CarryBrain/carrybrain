@@ -743,7 +743,7 @@ export async function runImportSkills(o: { settings: Pick<Settings, 'url' | 'tok
   });
   const n = (k: string) => results.filter((r) => r.status === k).length;
   log(`Imported ${results.length} skill${results.length === 1 ? '' : 's'}: ${n('saved')} live, ${n('held')} held, ${n('refused')} refused.`);
-  if (n('held')) log('Held skills wait for your OK under "needs a look" on the Brain page. (Skills sent with an agent token always do.)');
+  if (n('held')) log('Held skills wait for your OK under "needs a look" on the Brain page. Clean ones go live; anything flagged waits.');
   return n('refused') || errors.length ? 1 : 0;
 }
 

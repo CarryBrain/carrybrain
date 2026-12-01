@@ -484,7 +484,7 @@ function renderFlow(main, preKind) {
       h('div', { class: 'learned', role: 'status' },
         h('p', { class: 'learned-big' }, flow.learned || flow.skills ? learned : `${name()} is connected`),
         h('p', { class: 'muted' }, flow.learned || flow.skills
-          ? `and can now read everything your other agents know${flow.skills ? '. Its skills wait for your OK on the Brain page' : ''}`
+          ? `and can now read everything your other agents know${flow.skills ? '. Its skills are on the Brain page; anything flagged waits for your OK' : ''}`
           : 'It can now read everything your other agents know. What it hands over shows up here.')),
       moveStep());
   }

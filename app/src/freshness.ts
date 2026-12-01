@@ -105,8 +105,16 @@ export function stamp(iso: string): string {
   return `${t.getUTCDate()} ${MONTH_NAMES[t.getUTCMonth()]} ${t.toISOString().slice(11, 16)} UTC`;
 }
 
-/** "12 Nov" (UTC): the date on a decision or lesson in the brief. */
-export function dayMonth(iso: string): string {
+/** True for an IANA time zone this runtime knows ("America/Costa_Rica", "UTC"). */
+export function validTimeZone(tz: string): boolean {
+  try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; }
+}
+
+/** "12 Nov": the date on a decision, lesson or focus in the brief, in the user's time zone (the brain's timezone setting). */
+export function dayMonth(iso: string, timeZone = 'UTC'): string {
   const t = new Date(iso);
-  return `${t.getUTCDate()} ${MONTH_NAMES[t.getUTCMonth()]}`;
+  if (timeZone === 'UTC' || !validTimeZone(timeZone)) return `${t.getUTCDate()} ${MONTH_NAMES[t.getUTCMonth()]}`;
+  const parts = new Intl.DateTimeFormat('en', { timeZone, day: 'numeric', month: 'numeric' }).formatToParts(t);
+  const n = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return `${n('day')} ${MONTH_NAMES[n('month') - 1]}`;
 }

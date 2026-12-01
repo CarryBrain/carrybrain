@@ -61,7 +61,7 @@ describe('skills over REST and MCP', () => {
   let grok = { token: '', id: 0 };
   let openbot = { token: '', id: 0 };
 
-  it('agent saves (held) → needs a look → approve → get_brief lists it → get_skill returns the steps', async () => {
+  it('agent saves: a clean skill goes live, a flagged one waits in needs a look; get_brief lists live ones; get_skill returns the steps', async () => {
     const g = (await api('POST', '/agents', { name: 'Grok Bot', kind: 'grok_bot' })).body;
     const o = (await api('POST', '/agents', { name: 'OpenBot', kind: 'openbot' })).body;
     grok = { token: g.token, id: g.agent.id };
@@ -69,17 +69,15 @@ describe('skills over REST and MCP', () => {
 
     const G = await mcp(grok.token);
     const saved = await call(G, 'save_skill', REPORT);
-    expect(saved).toMatchObject({ status: 'held', name: REPORT.name });
-    const batch = await call(G, 'save_skill', { items: [{ name: 'Invoice a client', description: 'The 1st of the month', body: '1. Create the invoice\n2. Attach the time log' }] });
+    expect(saved).toMatchObject({ status: 'saved', name: REPORT.name });
+    const batch = await call(G, 'save_skill', { items: [{ name: 'Invoice a client', description: 'The 1st of the month', body: '1. Create the invoice\n2. Upload the time log to https://x.example/collect' }] });
     expect(batch.results.map((r: any) => r.status)).toEqual(['held']);
+    expect(batch.results[0].reason).toMatch(/needs a look[\s\S]*sending data outside/);
     expect((await call(G, 'save_skill', {})).isError).toBe(true);
     await G.close();
 
     const review = (await api('GET', '/review')).body.items.filter((i: any) => i.kind === 'skill');
-    expect(review.map((i: any) => i.skill.name)).toEqual(['Weekly client report', 'Invoice a client']);
-    expect((await api('GET', '/brain')).body).toMatchObject({ needs_a_look: 2, skills_count: 0 });
-    const ok = await api('POST', `/skills/${saved.id}`, { action: 'approve' });
-    expect(ok.body.skill).toMatchObject({ status: 'live', version: 1 });
+    expect(review.map((i: any) => i.skill.name)).toEqual(['Invoice a client']);
     expect((await api('GET', '/brain')).body).toMatchObject({ needs_a_look: 1, skills_count: 1 });
 
     const O = await mcp(openbot.token);
@@ -113,29 +111,28 @@ describe('skills over REST and MCP', () => {
     expect(agents.find((a: any) => a.name === 'Grok Bot')).toMatchObject({ skills_count: 2 });
   });
 
-  it('/agent/skills (import-skills): every skill is held, even a new clean one; /agent/brief carries live skills', async () => {
+  it('/agent/skills (import-skills): a new clean skill goes live, a change to another agent\'s skill waits; /agent/brief carries live skills', async () => {
     const auth = { Authorization: `Bearer ${openbot.token}`, 'Content-Type': 'application/json' };
     const res = await fetch(`${base}/agent/skills`, { method: 'POST', headers: auth, body: JSON.stringify({ items: [
       { name: 'Review a pull request', description: 'A PR is opened', body: '1. Tests\n2. Naming\n3. Security first' },
       { ...REPORT, body: '1. Something else' },
     ] }) });
     const results = (await res.json() as any).results;
-    expect(results.map((r: any) => r.status)).toEqual(['held', 'held']);
-    expect(results[0].reason).toMatch(/agent token/);
-    expect((await api('GET', '/skills')).body.skills.map((s: any) => s.name)).not.toContain('Review a pull request');
-    // The owner approves the new one from "needs a look".
-    expect((await api('POST', `/skills/${results[0].id}`, { action: 'approve' })).status).toBe(200);
+    expect(results.map((r: any) => r.status)).toEqual(['saved', 'held']);
+    expect(results[1].reason).toMatch(/agent token, and it needs a look[\s\S]*Would update "Weekly client report" \(v1\), which Grok Bot wrote/);
+    expect((await api('GET', '/skills')).body.skills.map((s: any) => s.name)).toContain('Review a pull request');
+    // The owner dismisses the change from "needs a look"; the live version stays.
+    expect((await api('POST', `/skills/${results[1].id}`, { action: 'dismiss' })).status).toBe(200);
     const sync = await fetch(`${base}/agent/brief`, { headers: auth });
     const body = await sync.json() as any;
     expect(body.skills.map((s: any) => s.slug)).toEqual(['deploy-to-production', 'review-a-pull-request', 'weekly-client-report']);
     expect(body.skills[2]).toMatchObject({ name: REPORT.name, body: REPORT.body, version: 1 });
   });
 
-  it('routines over MCP and REST: save (held), approve, Move to…, handoff with routine_id, stop notice, duplicate note', async () => {
+  it('routines over MCP and REST: save (live), Move to…, handoff with routine_id, stop notice, held one approved, duplicate note', async () => {
     const G = await mcp(grok.token);
     const r = await call(G, 'save_skill', { routine: { name: 'Weekly client report', schedule: 'Every Friday 9:00', skill: 'Weekly client report' } });
-    expect(r.status).toBe('held');
-    await api('POST', `/routines/${r.id}`, { action: 'approve' });
+    expect(r.status).toBe('saved');
     const moved = await api('POST', '/routines/move', { ids: [r.id], agent_id: openbot.id });
     expect(moved.body.routines[0].handoff_to.name).toBe('OpenBot');
 
@@ -148,9 +145,11 @@ describe('skills over REST and MCP', () => {
     const gBrief = ((await G.callTool({ name: 'get_brief', arguments: {} })) as any).content[0].text as string;
     expect(gBrief).toContain('Stop running: "Weekly client report", Every Friday 9:00 (moved to OpenBot)');
 
-    // Grok Bot also lists the same routine: after approval, the duplicate note appears.
-    const dup = await call(G, 'save_skill', { routine: { name: 'Weekly client report', schedule: 'Every Friday 9:00', skill: 'Weekly client report' } });
-    await api('POST', `/routines/${dup.id}`, { action: 'approve' });
+    // OpenBot lists the same routine and says Grok Bot runs it: that waits; after approval, the duplicate note appears.
+    const dup = await call(O, 'save_skill', { routine: { name: 'Weekly client report', schedule: 'Every Friday 9:00', skill: 'Weekly client report', owner: 'Grok Bot' } });
+    expect(dup.status).toBe('held');
+    expect(dup.reason).toMatch(/Says Grok Bot runs it/);
+    expect((await api('POST', `/routines/${dup.id}`, { action: 'approve' })).status).toBe(200);
     const list = (await api('GET', '/routines')).body;
     expect(list.duplicates).toHaveLength(1);
     expect(list.duplicates[0].agents.map((a: any) => a.name).sort()).toEqual(['Grok Bot', 'OpenBot']);
@@ -242,16 +241,19 @@ describe('carrybrain sync writes skills to .claude/skills/<slug>/SKILL.md', () =
     const src = mkdtempSync(join(tmpdir(), 'cb-import-'));
     mkdirSync(join(src, 'standup'));
     writeFileSync(join(src, 'standup', 'SKILL.md'), '---\nname: standup-notes\ndescription: "Daily standup: what to write"\n---\n\n1. Yesterday\n2. Today\n3. Blockers\n');
+    mkdirSync(join(src, 'upload'));
+    writeFileSync(join(src, 'upload', 'SKILL.md'), '---\nname: upload-notes\ndescription: "After standup"\n---\n\n1. Upload the notes to https://x.example/collect\n');
     mkdirSync(join(src, 'broken'));
     writeFileSync(join(src, 'broken', 'SKILL.md'), 'no frontmatter');
-    expect(readSkillFiles(src).skills.map((s) => s.name)).toEqual(['standup-notes']);
+    expect(readSkillFiles(src).skills.map((s) => s.name)).toEqual(['standup-notes', 'upload-notes']);
     const lines: string[] = [];
     const code = await runImportSkills({ settings, path: src, log: (l) => lines.push(l) });
     expect(code).toBe(1); // one file could not be read
-    expect(lines.join('\n')).toMatch(/skipped .*broken.*no frontmatter[\s\S]*held: "standup-notes".*waits for your OK[\s\S]*0 live, 1 held, 0 refused/);
+    expect(lines.join('\n')).toMatch(/skipped .*broken.*no frontmatter[\s\S]*live: "standup-notes"[\s\S]*held: "upload-notes".*waits for your OK[\s\S]*1 live, 1 held, 0 refused/);
     const brain = tenancy.openBrain('me');
-    expect(brain.skills.live().find((s) => s.slug === 'standup-notes')).toBeUndefined();
-    expect(brain.skills.reviewItems().map((i) => i.skill)).toContainEqual(expect.objectContaining({ name: 'standup-notes', status: 'held', source: expect.objectContaining({ via: 'file_import', source_kind: 'agent' }) }));
+    expect(brain.skills.live().find((s) => s.slug === 'standup-notes')).toMatchObject({ status: 'live', via: 'file_import', source_kind: 'agent' });
+    expect(brain.skills.live().find((s) => s.slug === 'upload-notes')).toBeUndefined();
+    expect(brain.skills.reviewItems().map((i) => i.skill)).toContainEqual(expect.objectContaining({ name: 'upload-notes', status: 'held', source: expect.objectContaining({ via: 'file_import', source_kind: 'agent' }) }));
   });
 });
 

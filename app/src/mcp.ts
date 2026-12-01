@@ -8,7 +8,7 @@
 //   forget      ask to forget a fact (held)
 //   handoff     a project's where-I-am note; or routine_id: take over a routine moved to you
 //   get_skill   one skill's steps; without a name, the skills and routines lists
-//   save_skill  skills (held); or routine: list one of your scheduled tasks (held)
+//   save_skill  skills; or routine: list one of your scheduled tasks (clean ones live, flagged ones held)
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -98,7 +98,7 @@ export function buildMcpServer(brain: Brain, agent: AgentRow): McpServer {
       project: z.string().optional().describe('Repo name, if only there.'),
       items: z.array(factItem).optional().describe(`Up to ${MAX_SAVE_MANY} facts, same fields. One result per item, in order.`),
       confirm: z.array(id).optional().describe('Ids of facts you acted on: still true.'),
-      focus: z.string().optional().describe('What the user works toward now, 1-2 lines. "" clears.'),
+      focus: z.string().optional().describe('Suggest the current focus, only when the user states what they work toward now (1-2 lines). It waits for the user\'s OK. "" clears your own.'),
     },
   }, ({ items, confirm, focus, ...one }) => guard(async () => {
     const hasOne = one.text !== undefined || one.topic !== undefined;
@@ -153,7 +153,7 @@ export function buildMcpServer(brain: Brain, agent: AgentRow): McpServer {
   server.registerTool(TOOLS.saveSkill, {
     title: 'Save a skill',
     description: 'Save a how-to the user follows (name, when to use it, Markdown steps), or items for several. ' +
-      'Waits for the user\'s OK; a known name offers an update. Or pass routine to list one of your scheduled tasks (also waits; CarryBrain never runs it).',
+      'Clean ones go live; flagged ones wait for the user\'s OK. Or pass routine to list one of your scheduled tasks (CarryBrain never runs it).',
     inputSchema: {
       name: z.string().optional().describe('Short name.'),
       description: z.string().optional().describe('One line: when to use it.'),
@@ -166,7 +166,7 @@ export function buildMcpServer(brain: Brain, agent: AgentRow): McpServer {
         cron: z.string().optional(),
         skill: z.string().optional().describe('The skill it uses.'),
         owner: z.string().optional().describe('The agent that runs it; default you.'),
-        replaces_id: id.optional().describe('Id of the routine this one changes.'),
+        replaces_id: id.optional().describe('Id of the routine this one changes (or your held one).'),
       }).optional(),
     },
   }, ({ routine, items, ...one }) => guard(async () => {

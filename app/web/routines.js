@@ -21,7 +21,7 @@ export async function renderRoutines(main) {
   const notes = h('div', { class: 'dup-notes' }, data.duplicates.map((d) => dupNote(d)));
   const body = data.routines.length ? routineTable(data.routines, agents) : h('div', { class: 'list-empty' },
     h('p', { class: 'list-empty-title' }, 'No routines yet.'),
-    h('p', { class: 'muted' }, 'Agents list their scheduled tasks when they connect. Each one waits for your OK first.'));
+    h('p', { class: 'muted' }, 'Agents list their scheduled tasks when they connect. Anything flagged waits for your OK first.'));
 
   main.replaceChildren(h('div', { class: 'brain' }, sidebar,
     h('section', { class: 'brain-main', 'aria-labelledby': 'routines-title' },

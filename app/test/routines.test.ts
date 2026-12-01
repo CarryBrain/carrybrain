@@ -1,4 +1,4 @@
-// Routines (spec 6.15): held saves, the move ("Move to…") from start to end, the duplicate note and its Fix, undo,
+// Routines (spec 6.15): clean saves live, flagged ones held, the move ("Move to…") from start to end, the duplicate note and its Fix, undo,
 // export, and the 003 migration on a brain made by the previous schema.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -26,27 +26,71 @@ beforeEach(() => {
 afterEach(() => { t.close(); rmSync(dir, { recursive: true, force: true }); });
 
 const REPORT = { name: 'Weekly client report', schedule: 'Every Friday 9:00', cron: '0 9 * * 5' };
+/** A clean routine of the agent's own: listed at once. */
 const live = (agent: AgentRow, input: Record<string, string>) => {
   const r = brain.routines.save(agent, input);
-  expect(r.status).toBe('held');
-  brain.routines.action(r.id!, 'approve');
+  expect(r.status).toBe('saved');
   return r.id!;
 };
 
 describe('saving', () => {
-  it("an agent's routine is always held, then listed with schedule, skill and owner once approved", () => {
+  it("an agent's clean routine is listed at once with schedule, skill and owner; one naming another agent as runner waits", () => {
     brain.skills.create({ name: 'Weekly client report', description: 'Friday report', body: '1. Hours\n2. Send' });
     const r = brain.routines.save(grok, { ...REPORT, skill: 'weekly client report' });
-    expect(r.status).toBe('held');
-    expect(r.reason).toMatch(/waits for your OK/);
-    expect(brain.listBrain({}).needs_a_look).toBe(1);
-    expect(brain.routines.listFor(openbot).routines).toEqual([]);
-    expect(brain.routines.listFor(grok).held).toEqual([expect.objectContaining({ id: r.id, name: REPORT.name })]);
-    brain.routines.action(r.id!, 'approve');
+    expect(r.status).toBe('saved');
+    expect(brain.listBrain({}).needs_a_look).toBe(0);
     expect(brain.routines.listFor(openbot).routines).toEqual([
       { id: r.id, name: REPORT.name, schedule: REPORT.schedule, cron: REPORT.cron, skill: 'Weekly client report', owner: 'Grok Bot', yours: false },
     ]);
     expect(brain.routines.save(grok, REPORT)).toMatchObject({ status: 'saved', merged: true, id: r.id }); // already known
+
+    const h = brain.routines.save(grok, { name: 'Invoice a client', schedule: '1st of every month', owner: 'Codex' });
+    expect(h.status).toBe('held');
+    expect(h.reason).toMatch(/Routine from an agent that needs a look\. Says Codex runs it\./);
+    expect(brain.listBrain({}).needs_a_look).toBe(1);
+    expect(brain.routines.listFor(openbot).routines.map((x) => x.id)).toEqual([r.id]);
+    expect(brain.routines.listFor(grok).held).toEqual([expect.objectContaining({ id: h.id, name: 'Invoice a client' })]);
+    brain.routines.action(h.id!, 'approve');
+    expect(brain.routines.listFor(openbot).routines.map((x) => [x.name, x.owner])).toEqual([[REPORT.name, 'Grok Bot'], ['Invoice a client', 'Codex']]);
+  });
+
+  it('changing a routine another agent listed waits; changing its own goes live', () => {
+    const id = live(grok, REPORT);
+    const other = brain.routines.save(openbot, { ...REPORT, schedule: 'Every Friday 10:00', replaces_id: id });
+    expect(other.status).toBe('held');
+    expect(other.reason).toMatch(/Would change "Weekly client report" \(Every Friday 9:00\)/);
+    brain.routines.action(other.id!, 'dismiss');
+    const own = brain.routines.save(grok, { ...REPORT, schedule: 'Every Friday 10:00', replaces_id: id });
+    expect(own.status).toBe('saved');
+    expect(brain.routines.get(id)!.status).toBe('replaced');
+    expect(brain.routines.get(own.id!)).toMatchObject({ status: 'live', replaces_id: id });
+  });
+
+  it('replaces_id may correct the agent\'s own held routine (the old one is replaced); another agent\'s held one is refused', () => {
+    const base = live(openbot, REPORT);
+    // Grok Bot proposes a change to OpenBot's routine: held.
+    const h1 = brain.routines.save(grok, { ...REPORT, schedule: 'Every Friday 10:00', replaces_id: base });
+    expect(h1.status).toBe('held');
+    // It corrects its own held one before the user looks: the old held one steps aside, the new one keeps what it replaces.
+    const h2 = brain.routines.save(grok, { ...REPORT, schedule: 'Every Friday 11:00', replaces_id: h1.id });
+    expect(h2.status).toBe('held');
+    expect(h2.reason).toMatch(/Would change "Weekly client report" \(Every Friday 9:00\)/);
+    expect(brain.routines.get(h1.id!)!.status).toBe('replaced');
+    expect(brain.routines.get(h2.id!)).toMatchObject({ status: 'held', replaces_id: base });
+    expect(brain.routines.get(base)!.status).toBe('live');
+    expect(brain.listBrain({}).needs_a_look).toBe(1);
+    // Another agent cannot touch Grok Bot's held one.
+    const nope = brain.routines.save(codex, { ...REPORT, schedule: 'Every Friday 12:00', replaces_id: h2.id });
+    expect(nope.status).toBe('refused');
+    expect(nope.reason).toMatch(/not a live routine or one of yours that waits/);
+    expect(brain.routines.get(h2.id!)!.status).toBe('held');
+    // A held one of its own with no live routine behind it, corrected cleanly: goes live.
+    const h3 = brain.routines.save(grok, { name: 'Nightly build', schedule: 'Every night', owner: 'Codex' });
+    expect(h3.status).toBe('held');
+    const fixed = brain.routines.save(grok, { name: 'Nightly build', schedule: 'Every night', replaces_id: h3.id });
+    expect(fixed.status).toBe('saved');
+    expect(brain.routines.get(h3.id!)!.status).toBe('replaced');
+    expect(brain.routines.get(fixed.id!)).toMatchObject({ status: 'live', owner_agent_id: grok.id, replaces_id: null });
   });
 
   it('secrets and markers are refused; an unknown skill is noted; a read-only agent is refused', () => {
@@ -145,9 +189,11 @@ describe('duplicates', () => {
     const id = live(grok, REPORT);
     brain.routines.action(id, 'forget');
     expect(brain.routines.listFor(grok).stop_running[0]).toMatchObject({ id, why: 'removed by the user' });
-    const held = brain.routines.save(codex, { name: 'Nightly build', schedule: 'Every night' });
+    const held = brain.routines.save(codex, { name: 'Nightly build', schedule: 'Every night', owner: 'OpenBot' });
+    expect(held.status).toBe('held');
     brain.routines.action(held.id!, 'dismiss');
     expect(brain.routines.listFor(codex).stop_running).toEqual([]);
+    expect(brain.routines.listFor(openbot).stop_running).toEqual([]);
   });
 });
 
@@ -182,8 +228,8 @@ describe('migration 003 on an existing brain', () => {
     const agent = b.getAgent(1)!;
     expect(b.brief(agent).text).toContain('Reports in EUR');
     expect(b.listBrain({})).toMatchObject({ skills_count: 0, routines_count: 0, routine_duplicates: 0 });
-    expect(b.routines.save(agent, REPORT).status).toBe('held');
-    expect(b.listAgents()[0]).toMatchObject({ skills_count: 0, routines_count: 0 });
+    expect(b.routines.save(agent, REPORT).status).toBe('saved');
+    expect(b.listAgents()[0]).toMatchObject({ skills_count: 0, routines_count: 1 });
     db.close();
     openDb(file, 'brain').close();
   });

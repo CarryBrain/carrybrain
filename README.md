@@ -44,7 +44,7 @@ Three moments. Only the first needs you.
 - **Source on every fact:** which agent said it, when, and how. Every change can be undone.
 - **Handoff:** an agent about to run out of context leaves a "where I am" note, and the next agent's brief for that project opens with it.
 - **Freshness:** facts carry a last-confirmed date. Dated facts ("until 15 Dec") expire, old ones are marked, and one stale fact a week asks "Still true?".
-- **Skills and routines:** a new agent gets how you work, not just what you know. Skills from agents always wait for your OK. Routines can be moved from one agent to another without a gap.
+- **Skills and routines:** a new agent gets how you work, not just what you know. Clean skills from agents go live; anything flagged waits for your OK. Routines can be moved from one agent to another without a gap.
 - **Import:** paste an answer from another AI, or drop `AGENTS.md`, `CLAUDE.md`, notes or `SKILL.md` files, and preview what will be saved.
 - **The CLI:** `npx @carrybrain/cli` signs you in, connects your agents and offers the scan, in one go. `carrybrain install` connects your coding agents and adds a session-start hook, so every session starts with the brief. `carrybrain scan` moves in what they already wrote down.
 - **File sync:** `carrybrain sync` keeps a block of shared memory in `AGENTS.md` and `CLAUDE.md`, and writes skills to `.claude/skills/`.
@@ -210,7 +210,7 @@ In brief. The full list is in [app/README.md](app/README.md) and [SECURITY.md](S
 
 - **Tokens** are shown once and stored as a SHA-256 hash, with read or write scope. Revoking takes effect at once.
 - **Secrets are refused:** API keys, PEM blocks, `password=` values, card numbers and long random strings are never stored, not even in the event log.
-- **Planted instructions wait for you:** text from web pages or tool output, and text that reads like an instruction to agents, is held until you approve it. Skills from agents are always held. Nothing an agent saves is ever stored as written by you.
+- **Planted instructions wait for you:** text from web pages or tool output, and text that reads like an instruction to agents, is held until you approve it. A flagged skill from an agent, or one that changes your or another agent's skill, is held too. Nothing an agent saves is ever stored as written by you.
 - **The web UI** uses a session cookie, a strict CSP with no inline code, `X-Frame-Options: DENY`, an `X-CarryBrain` header and Origin check on every write, and sign-in backoff.
 - **Self-host makes no outside calls** and has no telemetry, unless you turn on the Jev judge with your own key.
 - **Data files** are created owner-only (600), in a 700 folder.

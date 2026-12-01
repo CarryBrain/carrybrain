@@ -116,3 +116,21 @@ export function age(iso, now = new Date()) {
   if (secs < 35 * 86_400) return `${Math.floor(secs / (7 * 86_400))}w`;
   return shortDate(iso, now);
 }
+
+/**
+ * The card's quiet "mostly from Grok Bot" (round 13, pick A): the agent behind more than half of these facts, when it
+ * is one agent (not the user). null otherwise, and for a card of one or two facts.
+ */
+export function mostlyFrom(facts) {
+  if (!facts || facts.length < 3) return null;
+  const n = new Map();
+  for (const f of facts) if (f.source?.agent_id != null && f.source.agent_name) n.set(f.source.agent_name, (n.get(f.source.agent_name) ?? 0) + 1);
+  const [name, count] = [...n].sort((a, b) => b[1] - a[1])[0] ?? [];
+  return name && count > facts.length / 2 ? name : null;
+}
+
+/** The sidebar's Skills or Routines count: "3", or with some waiting for the user's OK "2 waiting" / "3 · 2 waiting". */
+export function sideCount(count, held) {
+  if (!held) return String(count ?? 0);
+  return count ? `${count} · ${held} waiting` : `${held} waiting`;
+}
