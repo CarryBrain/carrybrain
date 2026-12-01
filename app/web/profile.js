@@ -90,24 +90,6 @@ export function groupProfile(data) {
   return out.filter((s) => s.total > 0);
 }
 
-const words = (text) => String(text ?? '').split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).filter(Boolean);
-
-/**
- * Two facts that disagree, as short answers: "Client reports are in EUR" and "… in USD" -> { a: 'EUR', b: 'USD' }.
- * null when the difference isn't a few words, so the card shows both sentences instead.
- */
-export function conflictLabels(a, b) {
-  const wa = words(a);
-  const wb = words(b);
-  const la = new Set(wa.map((w) => w.toLowerCase()));
-  const lb = new Set(wb.map((w) => w.toLowerCase()));
-  const onlyA = wa.filter((w) => !lb.has(w.toLowerCase()));
-  const onlyB = wb.filter((w) => !la.has(w.toLowerCase()));
-  const ok = (xs) => xs.length >= 1 && xs.length <= 3 && xs.join(' ').length <= 24;
-  if (!ok(onlyA) || !ok(onlyB)) return null;
-  return { a: onlyA.join(' '), b: onlyB.join(' ') };
-}
-
 /** A source chip's age: "now", "5m", "3h", "2d", "3w", then "28 Nov". */
 export function age(iso, now = new Date()) {
   if (!iso) return '';

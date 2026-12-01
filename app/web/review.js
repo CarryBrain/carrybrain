@@ -1,6 +1,7 @@
 // "Needs a look" (round 14, spec 7.5): one compact list of everything that waits for the owner. Filter chips by kind,
 // rows with a checkbox, Approve / Dismiss per row and for the selection (one event, one Undo), and a row opens in
-// place to show all of it. The Brain page shows every kind; the Skills and Routines pages show only theirs.
+// place to show all of it. The Brain page shows every kind, folded under its to-do line (round 15); the Skills and
+// Routines pages show only theirs.
 // Words (audit fix, one pair per meaning): something that waits and isn't live yet is Approve / Dismiss; something
 // live you are checking (a request to remove it, the weekly "Still true?", a handover) is Keep / Remove.
 // Items that are not plain approve-or-dismiss (two agents disagree, a remove request, "Still true?") have no
@@ -19,10 +20,28 @@ export const MAX_BULK = 100;
 /** Hold reasons that are a real flag (shown in orange): instructions, data going out, scripts, web or tool sources. */
 const FLAG_RE = /Reads like|Combines a link|Runs a script|sending data|move data out|ignore earlier rules|shell command|credential|web page|tool result/i;
 
-// Kept across re-renders and pages: open or hidden, the chip, what is ticked and what is open.
-// items: the last /api/review list, drawn at once while a fresh one loads. focusHead: focus the heading after a decision.
-// count / stale: the needs-a-look count the list was fetched for, and whether a decision made it old.
-const state = { open: true, filter: 'all', selected: new Set(), expanded: new Set(), items: null, focusHead: false, count: '', stale: true };
+// Kept across re-renders and pages: the chip, what is ticked and what is open.
+// items: the last /api/review list, drawn at once while a fresh one loads. focusHead: focus the heading (or the Brain
+// page's to-do line) after a decision. count / stale: the count the list was fetched for, and whether a decision made it old.
+const state = { filter: 'all', selected: new Set(), expanded: new Set(), items: null, focusHead: false, count: '', stale: true };
+
+// The Brain page's to-do panel (round 15): closed by default, open or closed remembered per browser.
+const OPEN_KEY = 'cb-todo-open';
+let openMem = null;
+/** Whether the to-do panel is open. */
+export function todoOpen() {
+  try { return (localStorage.getItem(OPEN_KEY) ?? openMem) === '1'; } catch { return openMem === '1'; }
+}
+export function setTodoOpen(open) {
+  openMem = open ? '1' : '0';
+  try { localStorage.setItem(OPEN_KEY, openMem); } catch { /* memory only */ }
+}
+/** True once after a decision: the page puts keyboard focus back on its heading or to-do line. */
+export function takeReviewFocus() {
+  const f = state.focusHead;
+  state.focusHead = false;
+  return f;
+}
 
 const by = (f) => f.source.agent_name ?? 'an agent';
 
@@ -137,13 +156,6 @@ export function editor(value) {
   return ta;
 }
 
-/** Opens the list on a row (the profile's "Keep both, edit, or see everything" link). */
-export function openReviewAt(key) {
-  state.open = true;
-  state.filter = 'all';
-  if (key) state.expanded.add(key);
-}
-
 /** A row decided elsewhere on the page (the focus strip): drop it from the cached list and fetch it again. */
 export function forgetReviewRow(key) {
   state.items = (state.items ?? []).filter((it) => reviewRow(it).key !== key);
@@ -152,32 +164,31 @@ export function forgetReviewRow(key) {
 
 /** Opens the list on one kind ('skills', 'routines'…), e.g. from a handover review. */
 export function openReviewFilter(group) {
-  state.open = true;
+  setTodoOpen(true);
   state.filter = group ?? 'all';
 }
 
 // ---------------------------------------------------------------- the list
 
 /**
- * The "Needs a look" list. count: how many wait (the header's number, before the list loads). only: 'skills' or
- * 'routines' on those pages (that kind only, no chips, always open). hide: a row key asked elsewhere on the page (the
- * focus strip asks an agent's focus suggestion), left out here. reload: repaints the page after a decision.
+ * The Skills and Routines pages' "Needs a look": that kind only, no chips, always open. count: how many wait (the
+ * header's number, before the list loads). reload: repaints the page after a decision.
  */
-export function paintBar(slot, count, reload, { only = null, hide = null } = {}) {
+export function paintBar(slot, count, reload, { only }) {
   if (!count) { slot.replaceChildren(); return; }
-  const open = only ? true : state.open;
-  const headId = `needs-title${only ? `-${only}` : ''}`;
+  const headId = `needs-title-${only}`;
   const title = h('h2', { class: 'needs-title', id: headId, tabindex: '-1' }, 'Needs a look', h('span', { class: 'needs-count' }, String(count)));
-  const toggle = only ? null : h('button', {
-    type: 'button', class: 'link-btn needs-toggle', 'aria-expanded': String(open), 'aria-controls': 'needs-body',
-    onclick: () => { state.open = !state.open; paintBar(slot, count, reload, { only, hide }); slot.querySelector('.needs-toggle')?.focus(); },
-  }, open ? 'Hide' : 'Show');
-  const body = h('div', { class: 'needs-body', id: 'needs-body' });
-  slot.replaceChildren(h('section', { class: `needs${open ? ' is-open' : ''}`, 'aria-labelledby': headId },
-    h('div', { class: 'needs-head' }, title, toggle),
-    open ? body : null));
-  if (state.focusHead) { state.focusHead = false; title.focus(); }
-  if (!open) return;
+  const body = h('div', { class: 'needs-body' });
+  slot.replaceChildren(h('section', { class: 'needs', 'aria-labelledby': headId }, h('div', { class: 'needs-head' }, title), body));
+  if (takeReviewFocus()) title.focus();
+  paintNeeds(body, count, reload, { only });
+}
+
+/**
+ * The list itself, drawn into body (the Brain page's to-do panel, or paintBar). only: one kind, no chips. hide: a row
+ * key asked elsewhere on the page (the focus strip asks an agent's focus suggestion), left out here.
+ */
+export function paintNeeds(body, count, reload, { only = null, hide = null } = {}) {
   const draw = (items) => paintList(body, hide ? items.filter((it) => reviewRow(it).key !== hide) : items, { only, reload, repaint: () => draw(items) });
   if (state.items) draw(state.items); else body.replaceChildren(loading());
   // A search or a repaint with the same count keeps the list; a decision (done) or a new count fetches it again.
@@ -187,7 +198,7 @@ export function paintBar(slot, count, reload, { only = null, hide = null } = {})
   api.review().then((r) => {
     state.items = r.items;
     if (body.isConnected) draw(r.items);
-  }).catch((e) => { if (body.isConnected && !state.items) body.replaceChildren(errorBox(e.message, () => paintBar(slot, count, reload, { only, hide }))); });
+  }).catch((e) => { if (body.isConnected && !state.items) body.replaceChildren(errorBox(e.message, () => paintNeeds(body, count, reload, { only, hide }))); });
 }
 
 function paintList(body, items, { only, reload, repaint }) {
@@ -249,7 +260,7 @@ function paintList(body, items, { only, reload, repaint }) {
     h('span', { class: 'needs-selected', 'aria-live': 'polite' }, n ? `${n} selected` : ''));
 
   const pickable = selectable.length > 1;
-  const list = h('ul', { class: 'needs-list' }, shown.map(({ item, row }) => rowView(item, row, { repaint, done, body, pickable })));
+  const list = h('ul', { class: `needs-list${pickable ? ' is-pickable' : ''}` }, shown.map(({ item, row }) => rowView(item, row, { repaint, done, body, pickable })));
   // Select all and the bulk buttons only help with two or more: one row has its own Approve and Dismiss.
   body.replaceChildren(...[chips, pickable ? toolbar : null, list].filter(Boolean));
 }
@@ -266,7 +277,7 @@ function rowView(item, row, { repaint, done, body, pickable }) {
         body.querySelector(`#${id} .nrow-check`)?.focus();
       },
     })
-    : h('span', { class: 'nrow-check' });
+    : null;
   const toggle = () => {
     if (state.expanded.has(row.key)) state.expanded.delete(row.key); else state.expanded.add(row.key);
     repaint();

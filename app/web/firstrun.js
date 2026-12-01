@@ -45,6 +45,14 @@ export function setupState({ agents = [], hooks = [], draft = null, total = 0, c
   return { signedIn: !!login || connected.length > 0, viaLogin: !!login, connected, draft, total, read };
 }
 
+/**
+ * Whether the Brain page shows the "Try it" line (round 15): only until any agent has read the brain (a brief, a file
+ * sync or a session-start hook). A save alone is not a read, so the line still shows after the first save.
+ */
+export function tryItVisible({ agents = [], hooks = [] } = {}) {
+  return !agents.some((a) => a.last_read_at) && !hooks.some((x) => x.last_at);
+}
+
 /** Whether the Brain page shows the first run: only while the brain is empty (nothing saved, waiting or handed off). */
 export function showFirstRun({ empty }) {
   return !!empty;

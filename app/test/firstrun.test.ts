@@ -2,7 +2,7 @@
 // and when the first run shows instead of the normal Brain page.
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module from the web UI
-import { TRY_PROMPT, isEmpty, setupState, showFirstRun, splitAgentName } from '../web/firstrun.js';
+import { TRY_PROMPT, isEmpty, setupState, showFirstRun, splitAgentName, tryItVisible } from '../web/firstrun.js';
 
 const agent = (id: number, extra: Record<string, unknown> = {}) => ({
   id, name: `Agent ${id}`, kind: 'codex', created_at: `2026-11-30T10:0${id}:00.000Z`, revoked_at: null,
@@ -71,5 +71,19 @@ describe('helpers', () => {
   });
   it('the Try it prompt works on any brain', () => {
     expect(TRY_PROMPT).toBe('What do you know about me?');
+  });
+});
+
+describe('tryItVisible (round 15)', () => {
+  it('shows until any agent has read the brain', () => {
+    expect(tryItVisible({ agents: [] })).toBe(true);
+    expect(tryItVisible({})).toBe(true);
+    // An agent that only saved (seen, never read) still gets the tip.
+    expect(tryItVisible({ agents: [agent(1, { last_seen_at: '2026-11-30T10:00:00.000Z' })] })).toBe(true);
+    expect(tryItVisible({ agents: [agent(1), agent(2, { last_read_at: '2026-11-30T10:05:00.000Z' })] })).toBe(false);
+  });
+
+  it('a session-start hook read counts as a read', () => {
+    expect(tryItVisible({ agents: [agent(1)], hooks: [{ agent_id: 1, client: 'codex', last_at: '2026-11-30T10:05:00.000Z' }] })).toBe(false);
   });
 });

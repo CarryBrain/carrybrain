@@ -1,5 +1,5 @@
-// A new agent's first-day handover (spec 7.4, round 13, picks A + B): one slim banner on the Brain page instead of
-// thirty loud rows ("Grok Bot handed over 30 things it already knew · Review · Keep all"), and the review at
+// A new agent's first-day handover (spec 7.4, round 13, picks A + B): one quiet row in the Brain page's to-do panel
+// (round 15) instead of thirty loud rows ("Grok Bot handed over 30 things · Review them · Keep all"), and the review at
 // #/review-new: every fact under its section, Keep / Edit / Remove each, Split one that bundles several. The facts
 // are live already, so the words are Keep / Remove (audit fix); its skills and routines that wait are in Needs a look.
 // The helpers at the top have no DOM, so test/handover.test.ts runs them in Node.
@@ -44,8 +44,19 @@ export function splitFacts(text) {
   return clean.map(tidy);
 }
 
-/** "Grok Bot handed over 30 things it already knew" */
-export const handoverLine = (ho) => `${ho.agent.name} handed over ${plural(ho.count, 'thing')} it already knew`;
+/** "Grok Bot handed over 30 things" */
+export const handoverLine = (ho) => `${ho.agent.name} handed over ${plural(ho.count, 'thing')}`;
+
+/**
+ * The Brain page's to-do line (round 15), each part only when it applies: "1 needs a look · Grok Bot handed over 38
+ * things", "3 need a look", "Grok Bot handed over 38 things", or '' (no line at all).
+ */
+export function todoText(count, ho) {
+  const parts = [];
+  if (count > 0) parts.push(`${count} ${count === 1 ? 'needs' : 'need'} a look`);
+  if (ho) parts.push(handoverLine(ho));
+  return parts.join(' · ');
+}
 
 /** "Grok Bot told CarryBrain 30 things. Keep what's right." */
 export const reviewTitle = (name, n) => `${name} told CarryBrain ${plural(n, 'thing')}. Keep what’s right.`;
@@ -74,13 +85,12 @@ export function progress(rows) {
   return { done, left: rows.length - done, total: rows.length };
 }
 
-// ---------------------------------------------------------------- the Brain page's banner (pick A)
+// ---------------------------------------------------------------- the Brain page's to-do panel (round 15)
 
-/** One slim banner, or nothing. onSeen: after "Keep all" (the page reloads without dots). */
-export function paintHandover(slot, ho, onSeen) {
-  if (!ho) { slot.replaceChildren(); return; }
+/** One quiet row in the to-do panel: "Grok Bot handed over 38 things · Review them · Keep all". onSeen: after Keep all. */
+export function handoverRow(ho, onSeen) {
   const seen = h('button', {
-    type: 'button', class: 'btn btn-outline btn-sm',
+    type: 'button', class: 'link-btn',
     onclick: async () => {
       seen.disabled = true;
       try {
@@ -90,12 +100,11 @@ export function paintHandover(slot, ho, onSeen) {
       } catch (e) { toast(e.message, { error: true }); seen.disabled = false; }
     },
   }, 'Keep all');
-  slot.replaceChildren(h('section', { class: 'handover', 'aria-label': `New from ${ho.agent.name}` },
-    mark(ho.agent.kind, ho.agent.name, 'sm'),
-    h('p', { class: 'handover-text' }, handoverLine(ho), h('span', { class: 'handover-when' }, ` · ${ago(ho.at)}`)),
-    h('div', { class: 'handover-actions' },
-      h('a', { class: 'btn btn-orange btn-sm', href: '#/review-new' }, 'Review'),
-      seen)));
+  const dot = () => h('span', { 'aria-hidden': 'true' }, ' · ');
+  return h('div', { class: 'todo-handover', role: 'group', 'aria-label': `New from ${ho.agent.name}` },
+    mark(ho.agent.kind, ho.agent.name, 'xs'),
+    h('p', {}, handoverLine(ho), h('span', { class: 'muted' }, ` · ${ago(ho.at)}`), dot(),
+      h('a', { href: '#/review-new' }, 'Review them'), dot(), seen));
 }
 
 // ---------------------------------------------------------------- the review (pick B): #/review-new

@@ -12,7 +12,7 @@ import { createApp } from '../src/server.js';
 import type { Config } from '../src/config.js';
 import { HANDOVER_MIN, HANDOVER_RECENT_DAYS, type AgentRow, type Brain } from '../src/brain.js';
 // @ts-expect-error plain JS module from the web UI
-import { alsoWaiting, groupBySection, handoverLine, progress, reviewTitle, splitFacts } from '../web/handover.js';
+import { alsoWaiting, groupBySection, handoverLine, progress, reviewTitle, splitFacts, todoText } from '../web/handover.js';
 // @ts-expect-error plain JS module from the web UI
 import { mostlyFrom, sideCount } from '../web/profile.js';
 
@@ -179,8 +179,17 @@ describe('web helpers', () => {
     expect(splitFacts('  One fact only  ')).toEqual(['One fact only']);
   });
 
+  it('the to-do line says each part only when it applies (round 15)', () => {
+    const ho = { agent: { name: 'Grok Bot' }, count: 38 };
+    expect(todoText(1, ho)).toBe('1 needs a look · Grok Bot handed over 38 things');
+    expect(todoText(3, null)).toBe('3 need a look');
+    expect(todoText(0, ho)).toBe('Grok Bot handed over 38 things');
+    expect(todoText(0, { agent: { name: 'Codex' }, count: 1 })).toBe('Codex handed over 1 thing');
+    expect(todoText(0, null)).toBe('');
+  });
+
   it('the banner and review lines, sections, progress, mostly-from and the sidebar count', () => {
-    expect(handoverLine({ agent: { name: 'Grok Bot' }, count: 30 })).toBe('Grok Bot handed over 30 things it already knew');
+    expect(handoverLine({ agent: { name: 'Grok Bot' }, count: 30 })).toBe('Grok Bot handed over 30 things');
     expect(reviewTitle('Grok Bot', 30)).toBe('Grok Bot told CarryBrain 30 things. Keep what’s right.');
     const g = groupBySection([{ topic: 'stack' }, { topic: 'about me' }, { topic: 'style' }, { topic: 'about me' }]);
     expect(g.map((x: any) => [x.title, x.facts.length])).toEqual([['Who you are', 2], ['How you work', 1], ['Stack', 1]]);

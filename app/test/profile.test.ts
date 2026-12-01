@@ -2,7 +2,7 @@
 // answers of a disagreement, and the source chip's age.
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module from the web UI
-import { SECTIONS, age, conflictLabels, focusSince, groupProfile, sectionFor, whyLine } from '../web/profile.js';
+import { SECTIONS, age, focusSince, groupProfile, sectionFor, whyLine } from '../web/profile.js';
 // @ts-expect-error plain JS module
 import { topicLabel } from '../web/ui.js';
 
@@ -49,19 +49,6 @@ describe('groupProfile', () => {
   });
   it('an empty brain has no sections', () => {
     expect(groupProfile({ facts: [], topics: [] })).toEqual([]);
-  });
-});
-
-describe('conflictLabels', () => {
-  it('the few words that differ', () => {
-    expect(conflictLabels('Client reports are in EUR', 'Client reports are in USD')).toEqual({ a: 'EUR', b: 'USD' });
-    expect(conflictLabels('Standard hourly rate is 90 EUR', 'Standard hourly rate is 110 EUR.')).toEqual({ a: '90', b: '110' });
-    expect(conflictLabels('Use pnpm in every repo', 'Use npm in every repo')).toEqual({ a: 'pnpm', b: 'npm' });
-  });
-  it('null when one only adds words, or they differ too much', () => {
-    expect(conflictLabels('Use pnpm, never npm, in every repo', 'Use npm in every repo')).toBeNull();
-    expect(conflictLabels('Deploys go through Cloudflare Workers', 'We ship the frontend as a static site on Netlify every Friday')).toBeNull();
-    expect(conflictLabels('Same text', 'Same text')).toBeNull();
   });
 });
 

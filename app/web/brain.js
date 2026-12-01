@@ -1,16 +1,16 @@
-// Brain screen: topic sidebar, "needs a look" bar, the list of facts, and the fact detail panel.
+// Brain screen: topic sidebar, the to-do line (what waits for you), the list of facts, and the fact detail panel.
 
 import { api } from './api.js';
 import { rerender, setNeedsALook } from './app.js';
-import { TRY_PROMPT, isEmpty, renderFirstRun, showFirstRun } from './firstrun.js';
+import { TRY_PROMPT, isEmpty, renderFirstRun, showFirstRun, tryItVisible } from './firstrun.js';
 import { copyButton } from './connect.js';
 import { LIVE_POLL_MS, NEW_FOR_MS, newlySaved, paintLive } from './live.js';
-import { paintHandover } from './handover.js';
-import { age, conflictLabels, focusSince, groupProfile, kindLabel, mostlyFrom, sideCount, whyLine } from './profile.js';
+import { handoverRow, todoText } from './handover.js';
+import { age, focusSince, groupProfile, kindLabel, mostlyFrom, sideCount, whyLine } from './profile.js';
 import {
   ago, day, errorBox, h, icon, loading, mark, plural, shortDate, sourceKindLabel, toast, topicLabel,
 } from './ui.js';
-import { editor, forgetReviewRow, openReviewAt, paintBar, reviewRow, singleActions } from './review.js';
+import { editor, forgetReviewRow, paintNeeds, reviewRow, setTodoOpen, singleActions, takeReviewFocus, todoOpen } from './review.js';
 
 // Kept across re-renders of the same page; opening another topic clears it, so a topic never looks empty because an
 // old search still filters it. ("Needs a look" keeps its own, in review.js.)
@@ -79,11 +79,10 @@ export async function renderBrain(main, { rest }) {
   // ---------------------------------------------------------------- layout
   const sidebar = h('nav', { class: 'topics', 'aria-label': 'Topics' });
   const trySlot = h('div', { class: 'try-slot' });
-  const handoverSlot = h('div', { class: 'handover-slot' });
+  // Round 15: one to-do line for everything that waits (Needs a look and a new agent's handover), folded by default.
+  const todoSlot = h('div', { class: 'todo-slot' });
   const liveSlot = h('div', { class: 'live-slot' });
   const progress = h('div', { class: 'progress-slot' });
-  const bar = h('div', { class: 'needs-slot' });
-  const conflictSlot = h('div', { class: 'conflict-slot' });
   // Spec 6.23 (round-12 pick A): the current focus, right under the title on the profile.
   const focusSlot = h('div', { class: 'focus-slot' });
   const title = h('h1', { class: `brain-title${topic ? '' : ' brain-title-profile'}`, tabindex: '-1' }, topic ? topicLabel(topic) : PROFILE_TITLE);
@@ -99,15 +98,13 @@ export async function renderBrain(main, { rest }) {
     sidebar,
     h('section', { class: 'brain-main', 'aria-labelledby': 'brain-title' },
       trySlot,
-      handoverSlot,
-      liveSlot,
+      todoSlot,
       progress,
-      bar,
       h('div', { class: 'brain-head' },
-        Object.assign(title, { id: 'brain-title' }),
+        // Live is one small grey line under the heading (round 15).
+        h('div', { class: 'brain-head-text' }, Object.assign(title, { id: 'brain-title' }), liveSlot),
         h('label', { class: 'search' }, icon('search'), search)),
       focusSlot,
-      conflictSlot,
       list)),
   drawerRoot);
 
@@ -117,14 +114,14 @@ export async function renderBrain(main, { rest }) {
   let found = null;
   let handoffs = handoffsRes;
   let handover = handoverRes.handover;
-  // The profile's "Needs a look" question: held saves that disagree with a live fact (from /api/review).
-  let conflicts = [];
+  // The "Try it" line shows until any agent has read the brain (round 15).
+  const tryShow = tryItVisible(agentsRes);
   // An agent's focus suggestion that waits: the focus strip asks it (not a second row in Needs a look).
   let pendingFocus = null;
   let timer;
   let asked = 0;
   if (state.q) void runSearch();
-  await loadConflicts();
+  await loadPendingFocus();
   search.addEventListener('input', () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -148,13 +145,11 @@ export async function renderBrain(main, { rest }) {
     }
   }
 
-  async function loadConflicts() {
-    if (topic || !current.needs_a_look) { conflicts = []; pendingFocus = null; return; }
+  async function loadPendingFocus() {
+    if (topic || !current.needs_a_look) { pendingFocus = null; return; }
     try {
-      const items = (await api.review()).items;
-      conflicts = items.filter((it) => it.kind === 'save' && it.conflict && it.fact);
-      pendingFocus = items.find((it) => it.kind === 'focus') ?? null;
-    } catch { conflicts = []; pendingFocus = null; } // the bar below still offers the review
+      pendingFocus = (await api.review()).items.find((it) => it.kind === 'focus') ?? null;
+    } catch { pendingFocus = null; } // the to-do line still offers the review
   }
 
   async function reload() {
@@ -162,7 +157,7 @@ export async function renderBrain(main, { rest }) {
       let ho;
       [current, handoffs, ho] = await Promise.all([api.brain({ topic }), api.handoffs(), api.handover().catch(() => ({ handover }))]);
       handover = ho.handover;
-      await loadConflicts();
+      await loadPendingFocus();
       setNeedsALook(current.needs_a_look);
       if (state.q) await runSearch(); else paint();
     } catch (e) {
@@ -183,22 +178,22 @@ export async function renderBrain(main, { rest }) {
 
   function paint() {
     unseen = new Set(handover?.facts.map((f) => f.id) ?? []);
-    // The handover banner, Live and In progress are about the whole brain: on Everything only, so a topic page starts
-    // with its facts (audit fix).
-    paintTryLine(trySlot, !topic && !state.q);
-    paintHandover(handoverSlot, topic ? null : handover, () => { for (const id of unseen) fresh.delete(id); handover = null; void reload(); });
+    // The to-do line, Live and In progress are about the whole brain: on Everything only, so a topic page starts with
+    // its facts (audit fix; round 15: no to-do line on a topic page either).
+    paintTryLine(trySlot, tryShow && !topic && !state.q);
     paintSidebar(sidebar, current, topic);
     paintProgress(progress, topic ? [] : handoffs.active, reload);
     const openFact = (fact, row) => openDetail(drawerRoot, fact.id, row, reload);
     const profile = !topic && !state.q;
     // The focus suggestion is asked in the focus strip, so the list leaves it out here (it stays on topic pages).
     const asked = profile && pendingFocus ? reviewRow(pendingFocus).key : null;
-    paintBar(bar, current.needs_a_look - (asked ? 1 : 0), reload, { hide: asked });
-    paintConflicts(conflictSlot, profile ? conflicts : [], reload, (key) => {
-      openReviewAt(key);
-      paintBar(bar, current.needs_a_look, reload);
-      bar.scrollIntoView?.({ block: 'start' });
-    });
+    if (topic) todoSlot.replaceChildren();
+    else {
+      paintTodo(todoSlot, current.needs_a_look - (asked ? 1 : 0), handover, reload, {
+        hide: asked, fallback: title,
+        onSeen: () => { for (const id of unseen) fresh.delete(id); handover = null; void reload(); },
+      });
+    }
     if (profile && (current.facts.length || current.focus || pendingFocus)) focusSlot.replaceChildren(focusStrip(current.focus ?? null, reload, pendingFocus));
     else focusSlot.replaceChildren();
     if (profile && (current.facts.length || current.focus)) paintProfile(list, current, openFact);
@@ -276,7 +271,7 @@ export function paintSidebar(el, data, topic, section = null) {
       return li;
     })),
   h('ul', { class: 'topic-list topic-list-tools', 'aria-label': 'Skills and routines' },
-    // Held ones wait for the user's OK: "2 waiting" (round 13), not a 0. The page's "needs a look" bar reviews them.
+    // Held ones wait for the user's OK: "2 waiting" (round 13), not a 0. The page's to-do line reviews them.
     [['skills', 'Skills', data.skills_count ?? 0, data.skills_held ?? 0, 'book'], ['routines', 'Routines', data.routines_count ?? 0, data.routines_held ?? 0, 'clock']].map(([key, label, count, held, ico]) => {
       const on = section === key;
       const shown = sideCount(count, held);
@@ -506,54 +501,44 @@ function profileFact(f, open) {
   return row;
 }
 
+// ---------------------------------------------------------------- the to-do line (round 15)
+
 /**
- * "Needs a look: Claude Code says pnpm, Codex says npm. Which is right?" for the first held save that disagrees
- * with a live fact, with one-tap answers (keep the live one = dismiss, keep the new one = approve). Keep both and
- * Edit stay in the full review (more()).
+ * One line when something waits: "1 needs a look · Grok Bot handed over 38 things" and Review, which opens the panel
+ * in place (the Needs a look list, and the handover as one quiet row). Nothing when nothing waits. fallback: what gets
+ * focus when a decision empties the line.
  */
-function paintConflicts(slot, items, reload, more) {
-  const item = items[0];
-  if (!item) { slot.replaceChildren(); return; }
-  const oldF = item.conflict;
-  const newF = item.fact;
-  const short = conflictLabels(oldF.text, newF.text);
-  const same = oldF.source.agent_id === newF.source.agent_id;
-  const decide = async (btn, action, message) => {
-    btn.disabled = true;
-    try {
-      const r = await api.decide(newF.id, action);
-      toast(message, { eventId: r.event_id, onUndone: reload });
-      await reload();
-    } catch (e) { toast(e.message, { error: true }); btn.disabled = false; }
-  };
-  const answer = (f, label, main, action) => {
-    const btn = h('button', {
-      type: 'button', class: `btn ${main ? 'btn-orange' : 'btn-outline'} ${short ? 'conflict-short' : 'conflict-long'}`,
-      'aria-label': `Keep: ${f.text}`, onclick: () => decide(btn, action, `Kept “${f.text}”.`),
-    }, short ? label : [mark(f.source.agent_kind, by(f), 'xs'), h('span', {}, f.text)]);
-    return btn;
-  };
-  const question = short
-    ? (same ? `${by(oldF)} said ${short.a}, now says ${short.b}. Which is right?` : `${by(oldF)} says ${short.a}, ${by(newF)} says ${short.b}. Which is right?`)
-    : (same ? `${by(oldF)} wants to change a fact. Which is right?` : `${by(oldF)} and ${by(newF)} disagree. Which is right?`);
-  slot.replaceChildren(h('section', { class: 'conflict', role: 'region', 'aria-label': 'Needs a look' },
-    h('div', { class: 'conflict-q' }, icon('alert', 26),
-      h('div', {}, h('p', {}, h('strong', {}, 'Needs a look: '), question),
-        short ? h('p', { class: 'conflict-about' }, `“${oldF.text}” or “${newF.text}”`) : null)),
-    h('div', { class: `conflict-answers${short ? '' : ' is-long'}` },
-      answer(oldF, short?.a, true, 'dismiss'), answer(newF, short?.b, false, 'approve')),
-    h('p', { class: 'conflict-more' },
-      items.length > 1 ? `${items.length - 1} more ${items.length === 2 ? 'disagreement' : 'disagreements'} · ` : '',
-      h('button', { type: 'button', class: 'link-btn', onclick: () => more(`fact:${newF.id}`) }, 'Keep both, edit, or see everything that needs a look'))));
+function paintTodo(slot, count, ho, reload, { hide, onSeen, fallback }) {
+  const text = todoText(count, ho);
+  const refocus = takeReviewFocus();
+  if (!text) { slot.replaceChildren(); if (refocus) fallback.focus(); return; }
+  const open = todoOpen();
+  const label = h('p', { class: 'todo-text', tabindex: '-1', title: text }, text);
+  const toggle = h('button', {
+    type: 'button', class: `btn btn-sm ${open ? 'btn-outline' : 'btn-orange'} todo-toggle`, 'aria-expanded': String(open), 'aria-controls': 'todo-body',
+    onclick: () => { setTodoOpen(!open); paintTodo(slot, count, ho, reload, { hide, onSeen, fallback }); slot.querySelector('.todo-toggle')?.focus(); },
+  }, open ? 'Hide' : 'Review');
+  const body = open ? h('div', { class: 'todo-body', id: 'todo-body' }) : null;
+  slot.replaceChildren(h('section', { class: `todo${open ? ' is-open' : ''}`, 'aria-label': 'Waiting for you' },
+    h('div', { class: 'todo-line' }, h('span', { class: 'todo-dot', 'aria-hidden': 'true' }), label, toggle),
+    body));
+  if (refocus) label.focus();
+  if (!open) return;
+  if (ho) body.append(handoverRow(ho, onSeen));
+  if (count > 0) {
+    const needs = h('div', { class: 'needs-body' });
+    body.append(needs);
+    paintNeeds(needs, count, reload, { hide });
+  }
 }
 
-// ---------------------------------------------------------------- "Try it" (once, after the first save)
+// ---------------------------------------------------------------- "Try it" (until an agent reads the brain)
 
 const TRY_DONE = 'cb-try-done';
 let tryDoneMem = false;
 const tryDone = () => { try { return localStorage.getItem(TRY_DONE) === '1' || tryDoneMem; } catch { return tryDoneMem; } };
 
-/** "Try it: ask any agent “What do you know about me?”" with Copy and a close button, until closed (audit fix). */
+/** "Try it: ask any agent “What do you know about me?”" with Copy and a close button, until closed (audit fix) or an agent read the brain. */
 function paintTryLine(slot, show) {
   if (!show || tryDone()) { slot.replaceChildren(); return; }
   const close = h('button', {
@@ -592,8 +577,6 @@ function progressCard(ho, reload) {
     h('p', { class: 'progress-text' }, ho.text),
     h('p', { class: 'progress-meta' }, left + picked));
 }
-
-const by = (f) => f.source.agent_name ?? 'an agent';
 
 // ---------------------------------------------------------------- fact detail panel
 
