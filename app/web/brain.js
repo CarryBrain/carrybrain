@@ -2,17 +2,19 @@
 
 import { api } from './api.js';
 import { rerender, setNeedsALook } from './app.js';
-import { isEmpty, readFlag, renderFirstRun, showFirstRun } from './firstrun.js';
+import { TRY_PROMPT, isEmpty, renderFirstRun, showFirstRun } from './firstrun.js';
+import { copyButton } from './connect.js';
 import { LIVE_POLL_MS, NEW_FOR_MS, newlySaved, paintLive } from './live.js';
 import { paintHandover } from './handover.js';
 import { age, conflictLabels, focusSince, groupProfile, kindLabel, mostlyFrom, sideCount, whyLine } from './profile.js';
 import {
   ago, day, errorBox, h, icon, loading, mark, plural, shortDate, sourceKindLabel, toast, topicLabel,
 } from './ui.js';
-import { editor, openReviewAt, paintBar } from './review.js';
+import { editor, forgetReviewRow, openReviewAt, paintBar, reviewRow, singleActions } from './review.js';
 
-// Kept across re-renders so a topic change keeps the search. ("Needs a look" keeps its own, in review.js.)
-const state = { q: '' };
+// Kept across re-renders of the same page; opening another topic clears it, so a topic never looks empty because an
+// old search still filters it. ("Needs a look" keeps its own, in review.js.)
+const state = { q: '', topic: null };
 
 /** Search waits this long after typing stops, and needs at least SEARCH_MIN characters. */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -62,18 +64,21 @@ export async function renderBrain(main, { rest }) {
   const topic = rest[0] ? decodeURIComponent(rest[0]) : null;
   main.replaceChildren(h('div', { class: 'page' }, loading('Loading your brain…')));
 
-  if (state.q.length < SEARCH_MIN) state.q = '';
+  if (state.q.length < SEARCH_MIN || topic !== state.topic) state.q = '';
+  state.topic = topic;
   const [agentsRes, data, handoffsRes, activityRes, handoverRes] = await Promise.all([api.agents(), api.brain({ topic }), api.handoffs(),
     api.activity().catch(() => ({ events: [] })), api.handover().catch(() => ({ handover: null }))]);
   setNeedsALook(data.needs_a_look);
 
-  // First run (round-11 pick 2B): an empty brain, or a setup still open in this browser, follows the terminal.
-  if (!topic && showFirstRun({ empty: isEmpty(data, handoffsRes), stored: readFlag() })) {
+  // First run (round-11 pick 2B): only while the brain is empty. Once an agent saved something, the Brain page shows
+  // (with a one-time "Try it" line), so nobody waits on a setup screen that never ends.
+  if (!topic && showFirstRun({ empty: isEmpty(data, handoffsRes) })) {
     return renderFirstRun(main, { agentsRes, data, onNeeds: setNeedsALook, onDone: rerender });
   }
 
   // ---------------------------------------------------------------- layout
   const sidebar = h('nav', { class: 'topics', 'aria-label': 'Topics' });
+  const trySlot = h('div', { class: 'try-slot' });
   const handoverSlot = h('div', { class: 'handover-slot' });
   const liveSlot = h('div', { class: 'live-slot' });
   const progress = h('div', { class: 'progress-slot' });
@@ -93,6 +98,7 @@ export async function renderBrain(main, { rest }) {
   main.replaceChildren(h('div', { class: 'brain' },
     sidebar,
     h('section', { class: 'brain-main', 'aria-labelledby': 'brain-title' },
+      trySlot,
       handoverSlot,
       liveSlot,
       progress,
@@ -113,6 +119,8 @@ export async function renderBrain(main, { rest }) {
   let handover = handoverRes.handover;
   // The profile's "Needs a look" question: held saves that disagree with a live fact (from /api/review).
   let conflicts = [];
+  // An agent's focus suggestion that waits: the focus strip asks it (not a second row in Needs a look).
+  let pendingFocus = null;
   let timer;
   let asked = 0;
   if (state.q) void runSearch();
@@ -141,10 +149,12 @@ export async function renderBrain(main, { rest }) {
   }
 
   async function loadConflicts() {
-    if (topic || !current.needs_a_look) { conflicts = []; return; }
+    if (topic || !current.needs_a_look) { conflicts = []; pendingFocus = null; return; }
     try {
-      conflicts = (await api.review()).items.filter((it) => it.kind === 'save' && it.conflict && it.fact);
-    } catch { conflicts = []; } // the bar below still offers the review
+      const items = (await api.review()).items;
+      conflicts = items.filter((it) => it.kind === 'save' && it.conflict && it.fact);
+      pendingFocus = items.find((it) => it.kind === 'focus') ?? null;
+    } catch { conflicts = []; pendingFocus = null; } // the bar below still offers the review
   }
 
   async function reload() {
@@ -173,18 +183,23 @@ export async function renderBrain(main, { rest }) {
 
   function paint() {
     unseen = new Set(handover?.facts.map((f) => f.id) ?? []);
-    paintHandover(handoverSlot, handover, () => { for (const id of unseen) fresh.delete(id); handover = null; void reload(); });
+    // The handover banner, Live and In progress are about the whole brain: on Everything only, so a topic page starts
+    // with its facts (audit fix).
+    paintTryLine(trySlot, !topic && !state.q);
+    paintHandover(handoverSlot, topic ? null : handover, () => { for (const id of unseen) fresh.delete(id); handover = null; void reload(); });
     paintSidebar(sidebar, current, topic);
-    paintProgress(progress, handoffs.active, reload);
-    paintBar(bar, current.needs_a_look, reload);
+    paintProgress(progress, topic ? [] : handoffs.active, reload);
     const openFact = (fact, row) => openDetail(drawerRoot, fact.id, row, reload);
     const profile = !topic && !state.q;
+    // The focus suggestion is asked in the focus strip, so the list leaves it out here (it stays on topic pages).
+    const asked = profile && pendingFocus ? reviewRow(pendingFocus).key : null;
+    paintBar(bar, current.needs_a_look - (asked ? 1 : 0), reload, { hide: asked });
     paintConflicts(conflictSlot, profile ? conflicts : [], reload, (key) => {
       openReviewAt(key);
       paintBar(bar, current.needs_a_look, reload);
       bar.scrollIntoView?.({ block: 'start' });
     });
-    if (profile && (current.facts.length || current.focus)) focusSlot.replaceChildren(focusStrip(current.focus ?? null, reload));
+    if (profile && (current.facts.length || current.focus || pendingFocus)) focusSlot.replaceChildren(focusStrip(current.focus ?? null, reload, pendingFocus));
     else focusSlot.replaceChildren();
     if (profile && (current.facts.length || current.focus)) paintProfile(list, current, openFact);
     else {
@@ -199,7 +214,7 @@ export async function renderBrain(main, { rest }) {
   let lastEvent = activityRes.events[0]?.id ?? 0;
   let liveTimer = null;
   let stopped = false;
-  paintLive(liveSlot, activityRes.events);
+  if (!topic) paintLive(liveSlot, activityRes.events);
   async function pollLive() {
     if (stopped) return;
     if (!document.hidden) {
@@ -208,7 +223,7 @@ export async function renderBrain(main, { rest }) {
         if (stopped) return;
         const added = newlySaved(r.events, lastEvent);
         lastEvent = r.events[0]?.id ?? lastEvent;
-        paintLive(liveSlot, r.events);
+        if (!topic) paintLive(liveSlot, r.events);
         if (added.length) {
           const until = Date.now() + NEW_FOR_MS;
           for (const id of added) fresh.set(id, until);
@@ -249,6 +264,8 @@ export function paintSidebar(el, data, topic, section = null) {
       h('a', { class: `topic${on ? ' is-active' : ''}`, href, 'aria-current': on ? 'page' : null },
         icon(iconName, 20), h('span', { class: 'topic-name' }, label), h('span', { class: 'topic-count' }, count)));
   };
+  // Skills and Routines are their own short list below the topics (spec 7; round-3 pick A), so on a phone they are a
+  // row of their own instead of the last chips of a long sideways scroll (audit fix).
   el.replaceChildren(h('ul', { class: 'topic-list' },
     item(null, 'Everything', data.total, '#/brain', 'all'),
     others.map((t) => item(t.topic, topicLabel(t.topic), t.count, `#/brain/${encodeURIComponent(t.topic)}`, TOPIC_ICON[t.topic] ?? 'folder')),
@@ -257,13 +274,13 @@ export function paintSidebar(el, data, topic, section = null) {
       const li = item(t.topic, topicLabel(t.topic), t.count, `#/brain/${encodeURIComponent(t.topic)}`, 'user');
       li.classList.add('topic-after-sep');
       return li;
-    }),
-    // Skills and Routines, below a divider (spec 7; round-3 pick A).
+    })),
+  h('ul', { class: 'topic-list topic-list-tools', 'aria-label': 'Skills and routines' },
     // Held ones wait for the user's OK: "2 waiting" (round 13), not a 0. The page's "needs a look" bar reviews them.
-    [['skills', 'Skills', data.skills_count ?? 0, data.skills_held ?? 0, 'book'], ['routines', 'Routines', data.routines_count ?? 0, data.routines_held ?? 0, 'clock']].map(([key, label, count, held, ico], i) => {
+    [['skills', 'Skills', data.skills_count ?? 0, data.skills_held ?? 0, 'book'], ['routines', 'Routines', data.routines_count ?? 0, data.routines_held ?? 0, 'clock']].map(([key, label, count, held, ico]) => {
       const on = section === key;
       const shown = sideCount(count, held);
-      return h('li', { class: i === 0 ? 'topic-section-sep' : null },
+      return h('li', {},
         h('a', { class: `topic${on ? ' is-active' : ''}`, href: `#/${key}`, 'aria-current': on ? 'page' : null },
           icon(ico, 20), h('span', { class: 'topic-name' }, label),
           h('span', { class: `topic-count${held ? ' is-waiting' : ''}` }, held ? h('span', { class: 'dot dot-orange', 'aria-hidden': 'true' }) : null, shown)));
@@ -365,17 +382,19 @@ function paintProfile(el, data, open) {
  * "Current focus: Launch the beta this week. … Edit · Clear · set 2 days ago" (round-12 pick A). Edit is inline; after
  * 14 days the strip turns stale and asks to update or clear it. With no focus: a quiet "Set focus".
  */
-function focusStrip(focus, reload) {
+function focusStrip(focus, reload, pending = null) {
   const strip = h('section', { class: 'focus-strip', 'aria-label': 'Current focus' });
   const act = async (btn, fn, message) => {
     btn.disabled = true;
     try {
       const r = await fn();
+      if (pending) forgetReviewRow(reviewRow(pending).key);
       if (r.event_id) toast(message, { eventId: r.event_id, onUndone: reload });
       await reload();
     } catch (e) { toast(e.message, { error: true }); btn.disabled = false; }
   };
   const show = () => {
+    if (pending) { suggested(); return; }
     strip.className = `focus-strip${focus?.stale ? ' is-stale' : ''}${focus ? '' : ' is-empty'}`;
     if (!focus) {
       strip.replaceChildren(icon('target', 24),
@@ -391,6 +410,23 @@ function focusStrip(focus, reload) {
         clear,
         h('span', { class: 'focus-since', title: new Date(focus.created_at).toLocaleString() }, focusSince(focus))),
       focus.stale ? h('p', { class: 'focus-stale' }, icon('alert', 16), `Set ${focus.days} days ago, so agents are told it may be out of date. Still your focus? Update or clear it.`) : null].filter(Boolean));
+  };
+  // "Grok Bot suggested: Ship Orbit before Christmas. Approve · Dismiss" (audit fix: never "none" while one waits).
+  const suggested = () => {
+    const p = pending.focus;
+    const row = reviewRow(pending);
+    const one = singleActions(pending);
+    const clearing = p.action === 'clear';
+    // A flagged suggestion may be an attack: Dismiss is the strong button then, as in Needs a look.
+    const approve = h('button', { type: 'button', class: `btn btn-sm ${row.reason.flag ? 'btn-quiet' : 'btn-orange'}`, onclick: () => act(approve, one.approve, one.approved) }, row.reason.flag ? 'Approve anyway' : 'Approve');
+    const dismiss = h('button', { type: 'button', class: `btn btn-sm ${row.reason.flag ? 'btn-orange' : 'btn-outline'}`, onclick: () => act(dismiss, one.dismiss, one.dismissed) }, 'Dismiss');
+    strip.className = 'focus-strip is-suggested';
+    strip.replaceChildren(icon('target', 24),
+      h('div', { class: 'focus-text' },
+        h('p', {}, h('strong', {}, `${p.set_by.name} suggested: `), clearing ? 'clear your current focus.' : p.text),
+        focus ? h('p', { class: 'focus-now' }, `Now: ${focus.text}`) : null,
+        row.reason.flag ? h('p', { class: 'focus-flag' }, icon('alert', 16), row.reason.text) : null),
+      h('div', { class: 'focus-actions' }, approve, dismiss));
   };
   const edit = () => {
     const ta = h('textarea', { class: 'editor focus-editor', rows: 2, maxlength: 300, 'aria-label': 'Current focus', placeholder: 'Launch the beta this week. Billing comes later, don\'t build it.' });
@@ -511,6 +547,24 @@ function paintConflicts(slot, items, reload, more) {
       h('button', { type: 'button', class: 'link-btn', onclick: () => more(`fact:${newF.id}`) }, 'Keep both, edit, or see everything that needs a look'))));
 }
 
+// ---------------------------------------------------------------- "Try it" (once, after the first save)
+
+const TRY_DONE = 'cb-try-done';
+let tryDoneMem = false;
+const tryDone = () => { try { return localStorage.getItem(TRY_DONE) === '1' || tryDoneMem; } catch { return tryDoneMem; } };
+
+/** "Try it: ask any agent “What do you know about me?”" with Copy and a close button, until closed (audit fix). */
+function paintTryLine(slot, show) {
+  if (!show || tryDone()) { slot.replaceChildren(); return; }
+  const close = h('button', {
+    type: 'button', class: 'icon-btn icon-btn-sm try-close', 'aria-label': 'Hide this tip',
+    onclick: () => { tryDoneMem = true; try { localStorage.setItem(TRY_DONE, '1'); } catch { /* memory only */ } slot.replaceChildren(); },
+  }, icon('x', 14));
+  slot.replaceChildren(h('p', { class: 'try-tip', role: 'note' },
+    h('span', {}, h('strong', {}, 'Try it: '), 'ask any agent ', h('q', {}, TRY_PROMPT)),
+    copyButton(TRY_PROMPT, 'Copy', 'btn btn-copy try-copy'), close));
+}
+
 // ---------------------------------------------------------------- "In progress" (open handoffs, spec 6.16)
 
 function paintProgress(slot, active, reload) {
@@ -530,12 +584,13 @@ function progressCard(ho, reload) {
       reload();
     } catch (err) { toast(err.message, { error: true }); btn.disabled = false; }
   };
+  // Compact (audit fix): Mark done sits on the label's line, so the card is the note and one grey line.
   return h('section', { class: 'progress', 'aria-label': `In progress: ${ho.project}` },
-    h('p', { class: 'progress-label' }, 'In progress', h('span', { 'aria-hidden': 'true' }, ' · '), ho.project),
+    h('div', { class: 'progress-head' },
+      h('p', { class: 'progress-label' }, 'In progress', h('span', { 'aria-hidden': 'true' }, ' · '), ho.project),
+      h('button', { type: 'button', class: 'btn btn-quiet btn-sm progress-done', onclick: done }, 'Mark done')),
     h('p', { class: 'progress-text' }, ho.text),
-    h('div', { class: 'progress-foot' },
-      h('p', { class: 'progress-meta' }, left + picked),
-      h('button', { type: 'button', class: 'btn btn-quiet btn-sm progress-done', onclick: done }, 'Mark done')));
+    h('p', { class: 'progress-meta' }, left + picked));
 }
 
 const by = (f) => f.source.agent_name ?? 'an agent';
@@ -640,11 +695,11 @@ async function openDetail(root, id, trigger, reload) {
         try {
           const r = await api.editFact(f.id, { status: 'forgotten' });
           closeDrawer();
-          toast('Forgotten. Agents no longer see it.', { eventId: r.event_id, onUndone: reload });
+          toast('Removed. Agents no longer see it.', { eventId: r.event_id, onUndone: reload });
           reload();
         } catch (e) { toast(e.message, { error: true }); }
       },
-    }, icon('x', 16), 'Forget'));
+    }, icon('x', 16), 'Remove'));
 
   function startEdit() {
     const ta = editor(f.text);

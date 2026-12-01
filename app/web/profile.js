@@ -9,6 +9,7 @@ export const SECTIONS = [
   { key: 'who', title: 'Who you are', icon: 'user' },
   { key: 'how', title: 'How you work', icon: 'bolt' },
   { key: 'projects', title: 'Projects', icon: 'layers' },
+  { key: 'clients', title: 'Clients', icon: 'clipboard' },
   { key: 'stack', title: 'Stack', icon: 'code' },
   { key: 'rules', title: 'Rules', icon: 'file' },
   { key: 'other', title: 'Other', icon: 'folder' },
@@ -18,7 +19,8 @@ const EXACT = {
   who: ['about me', 'about', 'me', 'personal', 'profile', 'bio', 'identity', 'user', 'background', 'family', 'people', 'location'],
   how: ['style', 'preferences', 'preference', 'workflow', 'process', 'habits', 'communication', 'writing', 'conventions',
     'code style', 'git', 'testing', 'review', 'feedback', 'tone', 'answers'],
-  projects: ['projects', 'project', 'clients', 'client', 'work', 'goals', 'roadmap', 'business', 'customers'],
+  projects: ['projects', 'project', 'work', 'roadmap', 'business'],
+  clients: ['clients', 'client', 'customers', 'customer'],
   stack: ['stack', 'tools', 'tooling', 'tech', 'infra', 'infrastructure', 'languages', 'frameworks', 'dependencies', 'deploy',
     'deployment', 'database', 'hosting', 'environment', 'setup', 'packages'],
   rules: ['rules', 'rule', 'house rules', 'guidelines', 'policy', 'policies', 'security', 'constraints', 'never', 'always', 'privacy'],
@@ -27,11 +29,12 @@ const LOOSE = [
   ['who', /\babout\b|personal|\bbio\b/],
   ['rules', /rule|polic|guideline|security|privacy/],
   ['how', /style|prefer|workflow|habit|convention/],
-  ['projects', /project|client|customer/],
+  ['clients', /client|customer/],
+  ['projects', /project/],
   ['stack', /stack|tool|tech|infra|deploy|language|framework|database/],
 ];
 
-/** Which section a topic belongs to ('who', 'how', 'projects', 'stack', 'rules' or 'other'). */
+/** Which section a topic belongs to ('who', 'how', 'projects', 'clients', 'stack', 'rules' or 'other'). Goals have no card: Other. */
 export function sectionFor(topic) {
   const t = String(topic ?? '').trim().toLowerCase();
   for (const [key, list] of Object.entries(EXACT)) if (list.includes(t)) return key;

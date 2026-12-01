@@ -2,7 +2,7 @@
 // in a real browser (see the QA notes); these cover the text the UI shows.
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module from the web UI
-import { activityLine, agentStatus } from '../web/connect.js';
+import { activityLine, agentStatus, isPrivateAddress } from '../web/connect.js';
 // @ts-expect-error plain JS module from the web UI
 import { bannerInfo, countsText, pointName, pointShort, restoreError, setAsideNote, waitForBrain } from '../web/restore.js';
 // @ts-expect-error plain JS module from the web UI
@@ -296,5 +296,16 @@ describe('"Needs a look" list rows (round 14)', () => {
     expect(bulkItems(many, new Set(many.map((r: any) => r.key)))).toHaveLength(100);
     expect(bulkMessage('approve', 14)).toBe('Approved 14');
     expect(bulkMessage('dismiss', 1)).toBe('Dismissed 1');
+  });
+});
+
+describe('isPrivateAddress (a cloud agent is warned before any key is made)', () => {
+  it('localhost, loopback, LAN and .local addresses are private; a public https address is not', () => {
+    for (const u of ['http://localhost:7499/mcp', 'http://127.0.0.1:7499/mcp', 'http://[::1]:7499/mcp', 'http://192.168.1.20/mcp', 'http://10.0.0.5/mcp', 'http://172.20.1.1/mcp', 'http://mac.local:7499/mcp']) {
+      expect(isPrivateAddress(u)).toBe(true);
+    }
+    for (const u of ['https://app.carrybrain.com/mcp', 'https://brain.example.com/mcp', 'http://172.32.0.1/mcp', 'not a url']) {
+      expect(isPrivateAddress(u)).toBe(false);
+    }
   });
 });

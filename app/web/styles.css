@@ -360,6 +360,14 @@ main:focus-visible { outline: none; }
 .setup-sub { color: var(--muted); font-size: 16px; }
 .setup-sub code { font-family: var(--font-mono); font-size: 14px; color: var(--ink); }
 .setup-cmd { display: flex; flex-direction: column; gap: 10px; }
+/* Not signed in yet: two equal ways in (audit fix) */
+.setup-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 8px; }
+.setup-choice { display: flex; flex-direction: column; gap: 10px; padding: 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: #121212; }
+.setup-choice-title { font-size: 19px; font-weight: 600; line-height: 1.3; }
+.setup-choice .setup-cmd { margin-top: auto; }
+.setup-choice .cmd { flex-wrap: wrap; }
+.setup-choice .cmd .cmd-text { flex-basis: 100%; font-size: 15px; }
+.setup-choice-actions { margin-top: auto; display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; }
 .setup-found {
   display: flex; align-items: center; gap: 18px; margin: 4px 0 8px; padding: 18px 18px 18px 24px;
   border: 1.5px solid var(--orange); border-radius: var(--r-md); background: var(--chip);
@@ -382,6 +390,8 @@ main:focus-visible { outline: none; }
   .setup-title { font-size: 34px; }
   .setup-lede { font-size: 17px; margin-bottom: 22px; }
   .setup-row { gap: 12px; }
+  .setup-choices { grid-template-columns: minmax(0, 1fr); }
+  .setup-choice { padding: 16px; }
   .setup-row-head { font-size: 17px; gap: 10px; flex-wrap: wrap; }
   .setup-found { flex-wrap: wrap; padding: 16px; gap: 12px 14px; }
   .setup-found-text { font-size: 19px; flex-basis: calc(100% - 50px); }
@@ -418,7 +428,17 @@ main:focus-visible { outline: none; }
 .topic-count.is-waiting .dot { width: 6px; height: 6px; box-shadow: none; }
 .topic-list > .topic-after-sep:not(.topic-after-sep + .topic-after-sep) { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 
-.brain-main { min-width: 0; }
+.brain-main { min-width: 0; padding-bottom: 72px; } /* the last row never sits under a toast */
+
+/* "Try it" once, after the first save (audit fix) */
+.try-tip {
+  display: flex; align-items: center; gap: 8px 10px; margin-bottom: 14px; padding: 8px 8px 8px 16px;
+  border: 1px dashed var(--line-strong); border-radius: var(--r-md); font-size: 16px; color: #D4D4D4;
+}
+.try-tip > span { flex: 1; min-width: 0; }
+@media (max-width: 640px) { .try-tip { font-size: 14px; padding-left: 12px; } .try-copy { padding: 0 10px; } }
+.try-tip q { color: var(--ink); font-weight: 600; }
+.try-copy { min-height: 32px; }
 
 /* A new agent's handover (spec 7.4, round-13 pick A): one slim banner */
 .handover-slot:not(:empty) { margin-bottom: 20px; }
@@ -431,35 +451,37 @@ main:focus-visible { outline: none; }
 .handover-when { color: var(--muted); }
 .handover-actions { display: flex; gap: 10px; }
 
-/* Live: recent agent reads and saves (round-11 pick 1B) */
-.live-slot:not(:empty) { margin-bottom: 20px; }
-.live { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 16px 20px 8px; }
-.live-title { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 700; font-size: 20px; }
-.live-dot { width: 10px; height: 10px; border-radius: 50%; background: #777; }
-.live.is-live .live-dot { background: #3DD68C; box-shadow: 0 0 0 4px rgba(61, 214, 140, .18); animation: live-pulse 2.4s ease-in-out infinite; }
-@keyframes live-pulse { 50% { box-shadow: 0 0 0 7px rgba(61, 214, 140, .06); } }
-.live-list { margin-top: 8px; }
-.live-row { display: flex; align-items: center; gap: 14px; padding: 10px 0; }
-.live-row + .live-row { border-top: 1px solid var(--line); }
-.live-line { flex: 1; min-width: 0; font-size: 17px; overflow-wrap: anywhere; }
-.live-who { font-weight: 700; }
-.live-what { color: #D4D4D4; }
+/* Live: recent agent reads and saves (round-11 pick 1B), one quiet line since the audit fixes */
+.live-slot:not(:empty) { margin-bottom: 14px; }
+.live { padding: 0 4px; }
+.live-head { display: flex; align-items: center; gap: 10px; }
+.live-head > .live-row { flex: 1; min-width: 0; padding: 0; }
+.live-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #777; }
+.live.is-live .live-dot { background: #3DD68C; box-shadow: 0 0 0 3px rgba(61, 214, 140, .18); animation: live-pulse 2.4s ease-in-out infinite; }
+@keyframes live-pulse { 50% { box-shadow: 0 0 0 6px rgba(61, 214, 140, .06); } }
+.live-more { flex: none; font-size: 14px; color: var(--muted); }
+.live-list { margin: 6px 0 0 18px; }
+.live-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
+.live-line { flex: 1; min-width: 0; font-size: 15px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-list .live-line { white-space: normal; overflow-wrap: anywhere; }
+.live-who { font-weight: 700; color: var(--ink); }
+.live-what { color: #BDBDBD; }
 .live-meta { color: var(--muted); }
 
 /* "In progress": the open handoff (spec 6.16) */
 .progress-slot:not(:empty) { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; }
 .progress {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
-  box-shadow: inset 4px 0 0 var(--orange); padding: 18px 22px 14px 26px;
+  box-shadow: inset 4px 0 0 var(--orange); padding: 14px 20px 10px 24px;
 }
 .progress-label { color: var(--muted); font-size: 15px; }
 .progress-text {
-  margin: 6px 0 10px; font-family: var(--font-display); font-weight: 600; font-size: 26px; line-height: 1.2;
+  margin: 4px 0 8px; font-family: var(--font-display); font-weight: 600; font-size: 20px; line-height: 1.25;
   letter-spacing: -0.01em; white-space: pre-line; overflow-wrap: anywhere;
 }
-.progress-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
+.progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .progress-meta { color: var(--muted); font-size: 15px; }
-.progress-done { margin-right: -12px; }
+.progress-done { margin: -6px -12px -6px 0; }
 /* "Needs a look" (round 14, spec 7.5): one compact list, chips, a toolbar for the selection, rows that open in place */
 .needs-slot:not(:empty) { margin-bottom: 24px; }
 .needs { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
@@ -535,6 +557,7 @@ span.nrow-check { visibility: hidden; }
 }
 .search-input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; font-size: 17px; color: var(--ink); }
 .search-input::placeholder { color: var(--muted); }
+.search-input:focus-visible { outline: none; } /* the box has the ring (.search:focus-within) */
 .search-input::-webkit-search-cancel-button { filter: invert(.7); }
 
 .fact-group + .fact-group { margin-top: 28px; }
@@ -618,6 +641,9 @@ span.nrow-check { visibility: hidden; }
 .focus-strip.is-empty > .ico { color: var(--muted); }
 .focus-strip.is-empty .focus-text { font-size: 16px; }
 .focus-strip.is-stale { border-color: var(--orange); }
+.focus-strip.is-suggested .focus-actions { gap: 8px; }
+.focus-now { margin-top: 2px; color: var(--muted); font-size: 15px; }
+.focus-flag { margin-top: 4px; display: flex; align-items: center; gap: 6px; color: var(--orange); font-size: 15px; }
 .focus-stale { flex-basis: 100%; display: flex; align-items: center; gap: 8px; color: var(--on-chip); font-size: 14.5px; }
 .focus-stale .ico { color: var(--orange); }
 .focus-strip.is-editing { align-items: flex-start; }
@@ -799,6 +825,7 @@ span.nrow-check { visibility: hidden; }
 .more-row-text { flex: 1 1 180px; min-width: 0; }
 .more-row-title { font-weight: 500; font-size: 17px; }
 .more-row .agent-status { padding-top: 2px; margin: 0; font-size: 14px; }
+.agent-activity { margin-top: 2px; color: var(--muted); font-size: 14px; }
 .agent-row.is-revoked .more-row-title { color: var(--muted); }
 .agent-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -814,7 +841,7 @@ span.nrow-check { visibility: hidden; }
 
 /* ---------------------------------------------------------------- skills and routines (round-3 picks A + B) */
 
-.topic-list > .topic-section-sep { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.topic-list-tools { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 4px 0 24px; }
 .section-lede-lg { margin-top: 8px; color: var(--muted); font-size: 19px; }
 .skill-new { margin-bottom: 6px; }
@@ -958,7 +985,6 @@ a.rt-sub[href]:hover { color: var(--ink); text-decoration: underline; text-under
 }
 @media (max-width: 960px) {
   .brain-skill { grid-template-columns: minmax(0, 1fr); }
-  .topic-list > .topic-section-sep { margin: 0 0 0 4px; padding: 0 0 0 12px; border-top: 0; border-left: 1px solid var(--line); }
 }
 
 /* ---------------------------------------------------------------- import (round-5 picks: A or C → B) */
@@ -1159,6 +1185,7 @@ a.rt-sub[href]:hover { color: var(--ink); text-decoration: underline; text-under
 .ho-head > .mark { color: var(--ink); }
 .ho-title { font-family: var(--font-display); font-weight: 800; font-size: 34px; line-height: 1.12; letter-spacing: -0.02em; text-wrap: balance; }
 .ho-progress { display: flex; align-items: center; gap: 16px; margin: 22px 0 8px; }
+.ho-also { margin: 4px 0 8px; color: var(--muted); font-size: 16px; }
 .ho-track { flex: 1; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
 .ho-fill { display: block; height: 100%; width: var(--done, 0%); background: var(--orange); transition: width .25s ease-out; }
 .ho-count { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1215,6 +1242,8 @@ body:has(.ho-foot) .toast-wrap { bottom: 96px; }
   .topic.is-active { box-shadow: inset 0 0 0 1px var(--orange); border-color: transparent; }
   .topic-count { font-size: 14px; }
   .topic-list > .topic-after-sep:not(.topic-after-sep + .topic-after-sep) { margin-top: 0; padding-top: 0; border-top: 0; }
+  /* Skills and Routines: their own short row under the topic chips, never lost at the end of the scroll */
+  .topic-list-tools { margin-top: 4px; padding-top: 0; border-top: 0; }
 }
 
 /* connect flow: "Try it" */
@@ -1232,9 +1261,10 @@ body:has(.ho-foot) .toast-wrap { bottom: 96px; }
 .tried-agent { display: inline-flex; align-items: center; gap: 6px; }
 
 @media (max-width: 640px) {
-  .progress { padding: 14px 16px 10px 20px; }
-  .progress-text { font-size: 21px; }
-  .progress-done { margin: 0 0 0 -16px; }
+  .progress { padding: 10px 14px 10px 18px; }
+  .progress-text { font-size: 16px; margin: 2px 0 4px; }
+  .progress-label, .progress-meta { font-size: 13.5px; }
+  .progress-done { margin: -6px -8px -6px 0; min-height: 32px; }
   .topbar { display: flex; gap: 12px; padding: 0 16px; justify-content: space-between; height: 64px; --topbar: 64px; }
   .logo-word { display: none; }
   .tab { padding: 8px 16px; font-size: 15px; }
@@ -1273,15 +1303,13 @@ body:has(.ho-foot) .toast-wrap { bottom: 96px; }
   .fact-row .mark { margin-top: 1px; }
   .fact-meta { grid-column: 2; text-align: left; font-size: 14px; white-space: normal; }
   .fact-text { font-size: 17px; }
-  .brain-title-profile { font-size: 32px; }
+  .brain-title-profile { font-size: 28px; }
   .profile-card { padding: 16px 14px 12px; }
   .profile-title { font-size: 20px; }
   .conflict { padding: 16px 16px 12px 20px; }
   .conflict-q { flex-basis: 100%; font-size: 17px; }
   .conflict-answers .btn { flex: 1 1 auto; }
-  .live { padding: 14px 14px 6px; }
-  .live-row { gap: 12px; align-items: flex-start; }
-  .live-line { font-size: 15px; }
+  .live-line { font-size: 14px; }
 
   .versus { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .versus-vs { margin: 0; text-align: center; font-size: 16px; }
@@ -1381,19 +1409,19 @@ body:has(.ho-foot) .toast-wrap { bottom: 96px; }
 .cmd-main .cmd-text { font-size: 20px; }
 .btn-copy-main { min-height: 42px; padding: 0 18px; font-size: 15px; background: var(--orange); border-color: var(--orange); color: #111; }
 .btn-copy-main:hover { background: #FF9050; }
-.connect-steps { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px 0; margin: 22px auto 0; padding: 0; list-style: none; white-space: nowrap; color: #D4D4D4; font-size: 15px; }
+.connect-steps { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px 0; margin: 22px auto 30px; padding: 0; list-style: none; white-space: nowrap; color: #D4D4D4; font-size: 15px; }
 .connect-steps li { display: flex; align-items: center; gap: 10px; padding: 0 20px; }
 .connect-steps li + li { border-left: 1px solid var(--line); }
 .connect-steps .ico { color: var(--muted); }
 .connect-num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--orange); color: #111; font-size: 12px; font-weight: 700; }
-.connect-alt { margin: 18px 0 30px; color: var(--muted); font-size: 15px; text-align: center; }
 .connect-alt a { color: var(--ink); text-underline-offset: 3px; }
 .connect-cmd-sub { margin-top: 10px; color: var(--muted); font-size: 15px; text-align: center; }
 .cmd {
   display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 18px;
   border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
 }
-.cmd-text { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 16px; color: #E5E5E5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd-text { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 16px; color: #E5E5E5; white-space: pre-wrap; overflow-wrap: break-word; }
+.cmd-word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; } /* breaks only when one word is wider than the box */
 .cmd .btn-copy { flex: none; }
 .conn-list { display: grid; gap: 12px; }
 .conn-row {
@@ -1542,3 +1570,8 @@ body:has(.ho-foot) .toast-wrap { bottom: 96px; }
   .device-foot .btn { width: 100%; }
 }
 .pill-via, .pill-pending { color: var(--muted); border-style: dashed; }
+
+/* A routine whose skill waits for the OK (audit fix) */
+.rt-waiting { color: var(--on-chip); }
+.conn-keys { margin: 16px 0 20px; }
+.local-warn { display: flex; flex-direction: column; gap: 12px; }

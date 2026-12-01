@@ -2,7 +2,8 @@
 //   #/connect              B: "Connect an agent", one `carrybrain install` command, a row per agent with a pill:
 //                          Reads every session (a session-start hook read the brief), Reads when asked, Not connected.
 //   #/connect/<agent>      A: one agent: `carrybrain install <agent>`, two checks, "Waiting for the first session…"
-//                          until the server sees a hook read, then "Connected · read your brain at session start".
+//                          until the server sees a hook read (or the agent reads or saves some other way), then its
+//                          real status: each connected key with its last read and saves, Read only, and Revoke.
 //   #/connect/new[/<kind>] Other ways to connect: the manual flow (address, snippet, house rule, file sync).
 
 import { api } from './api.js';
@@ -30,7 +31,24 @@ export const MORE_ROWS = [
   { id: 'gemini', kind: 'gemini', name: 'Gemini CLI', hook: true },
   { id: 'vscode', kind: 'vscode', name: 'VS Code Copilot', hook: true, note: 'Add the CarryBrain MCP server in VS Code too (Other ways to connect).' },
 ];
+/** Agents that run in the cloud: they read when asked, and can only reach a public address. */
 const PROMPT_KINDS = ['grok_bot', 'claude_ai', 'chatgpt', 'perplexity'];
+
+/** An address only this computer or its network can reach (a cloud agent can't): localhost, a LAN IP, *.local. */
+export function isPrivateAddress(url) {
+  let host;
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host === '[::1]' || host === '::1' || host === '0.0.0.0') return true;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
+}
+
+/** "Grok Bot needs a public address": shown before anything to copy, so no key is made that can't be used. */
+const publicWarning = (title, mcpUrl) => h('div', { class: 'warn', role: 'note' },
+  h('p', { class: 'warn-title' }, `${title} needs a public address`),
+  h('p', {}, `${title} runs in the cloud, so it can't reach ${mcpUrl}. Use the hosted version, or run scripts/tunnel.sh, which gives CarryBrain a public https address.`));
 
 const live = (agents) => agents.filter((a) => !a.revoked_at);
 
@@ -72,8 +90,12 @@ export function copyButton(text, label = 'Copy', cls = 'btn btn-copy') {
   }, label, icon('copy', 14));
 }
 
+/** A short command, word by word: a line may break between words, never inside one ("@carrybrain/cli", "--url"). */
+const words = (text) => (text.length > 200 || text.includes('\n') ? text
+  : text.split(/( +)/).map((p) => (p.trim() ? h('span', { class: 'cmd-word' }, p) : p)));
+
 const command = (text, label, main = false) => h('div', { class: `cmd${main ? ' cmd-main' : ''}` },
-  h('code', { class: 'cmd-text', 'aria-label': label ?? 'Command' }, text),
+  h('code', { class: 'cmd-text', 'aria-label': label ?? 'Command' }, words(text)),
   copyButton(text, 'Copy', main ? 'btn btn-copy btn-copy-main' : 'btn btn-copy'));
 
 /** The one command for a new user: npx installs the CLI, signs in, connects every agent, offers the scan. */
@@ -139,8 +161,6 @@ async function renderList(main) {
       step('browser', 1, 'Approve the code in your browser'),
       step('code', 2, 'Connect Claude Code, Codex, Cursor'),
       step('database', 3, 'Bring in what they know')),
-    h('p', { class: 'connect-alt' }, 'Prefer steps? ',
-      h('a', { href: '#other-ways', onclick: (e) => { e.preventDefault(); other.open = true; other.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 'Other ways to connect')),
     list,
     other));
 
@@ -238,27 +258,37 @@ async function renderAgent(main, row) {
     h('a', { class: 'import-back', href: '#/connect' }, icon('back', 16), 'All agents'), card));
   let timer = null;
 
+  const reload = async () => { try { data = await api.agents(); paint(); } catch (e) { toast(e.message, { error: true }); } };
+
   function paint() {
     const s = rowStatus(row, data.agents, data.hooks);
+    // This agent's keys (a carrybrain login key is the computer, listed under More). Seen: it read or saved already.
+    const mine = live(data.agents).filter((a) => a.kind === row.kind && !a.can_mint);
+    const seen = mine.some((a) => a.last_seen_at);
     const head = h('div', { class: 'conn-one-head' }, mark(row.kind === 'vscode' ? 'other' : row.kind, row.name, 'md'),
-      h('h1', { class: 'flow-title', id: 'conn-one-title' }, `Connect ${row.name}`));
+      h('h1', { class: 'flow-title', id: 'conn-one-title' }, seen || s.state === 'every' ? row.name : `Connect ${row.name}`));
+    // Its real status, with Read only and Revoke (the same rows as More → Agents).
+    const keys = mine.length ? h('ul', { class: 'more-list conn-keys', 'aria-label': `Your ${row.name} connections` },
+      mine.map((a) => h('li', { class: 'more-row agent-row' }, agentRow(a, reload)))) : null;
     if (row.prompt) {
-      card.replaceChildren(head,
-        h('p', { class: 'conn-one-lede' }, `${row.name} runs in the cloud, so it can't run a hook. It reads your brain when you ask.`),
+      card.replaceChildren(...[head,
+        h('p', { class: 'conn-one-lede' }, `${row.name} runs in the cloud, so it can't load your brain by itself when a chat starts. It reads your brain when you ask.`),
         h('div', { class: 'conn-state' }, pill(s)),
+        s.state === 'pending' ? null : keys,
         s.state === 'pending' ? startOver(row, data, () => { location.hash = `#/connect/new/${row.kind}`; })
         : s.state === 'off'
           ? h('a', { class: 'btn btn-main', href: `#/connect/new/${row.kind}` }, `Connect ${row.name}`)
           : h('div', {}, h('p', { class: 'conn-step' }, 'Start a chat with this, so it reads your brain first'), command(data.read_prompt, 'Prompt'),
-            h('p', { class: 'fineprint conn-note' }, h('a', { href: `#/connect/new/${row.kind}` }, `Connect another ${row.name}`))));
+            h('p', { class: 'fineprint conn-note' }, h('a', { href: `#/connect/new/${row.kind}` }, `Connect another ${row.name}`)))].filter(Boolean));
       return;
     }
     // Waiting until a hook read shows up after this page opened (or one already did, before it).
     const connected = s.state === 'every';
     const fresh = connected && (start.state === 'every' || String(s.last) >= opened);
     const checks = row.checks ?? [`Adds CarryBrain to ${row.name}`, 'Loads your brain at the start of every session'];
-    card.replaceChildren(head,
+    card.replaceChildren(...[head,
       row.lede ? h('p', { class: 'conn-one-lede' }, row.lede) : null,
+      keys,
       h('p', { class: 'conn-step' }, 'Run this once in your terminal'),
       command(`carrybrain install ${row.id}`, 'Install command'),
       h('p', { class: 'fineprint conn-note' }, 'No carrybrain command yet? Run ', h('code', {}, setupCommand(data.public_url || location.origin)), ' instead: it installs it and connects every agent it finds.'),
@@ -268,8 +298,11 @@ async function renderAgent(main, row) {
       h('p', { class: 'conn-step' }, `Start a new ${row.name} session`),
       connected && fresh
         ? h('p', { class: 'conn-done', role: 'status' }, h('span', { class: 'conn-done-mark' }, icon('check', 16)), `Connected · read your brain at session start${s.last ? ` (${ago(s.last)})` : ''}`)
-        : h('p', { class: 'waiting', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), row.waiting ?? 'Waiting for the first session…'),
-      cliHelp(data, row));
+        // Connected some other way (it read or saved through MCP): no "waiting", just what the command adds.
+        : seen ? h('p', { class: 'conn-done', role: 'status' }, h('span', { class: 'conn-done-mark' }, icon('check', 16)),
+          `Connected · reads when asked. Run the command above so it also reads your brain at the start of every session.`)
+          : h('p', { class: 'waiting', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), row.waiting ?? 'Waiting for the first session…'),
+      cliHelp(data, row)].filter(Boolean));
   }
   paint();
 
@@ -278,7 +311,8 @@ async function renderAgent(main, row) {
       if (!document.hidden) {
         try {
           const next = await api.agents();
-          const changed = JSON.stringify(next.hooks) !== JSON.stringify(data.hooks) || next.agents.length !== data.agents.length;
+          const sig = (d) => JSON.stringify([d.hooks, d.agents.map((a) => [a.id, a.last_seen_at, a.revoked_at, a.scope])]);
+          const changed = sig(next) !== sig(data);
           data = next;
           // Repaint only on a change, so an open "Other ways" section and a shown key stay as they are.
           if (changed) {
@@ -304,12 +338,64 @@ export function agentStatus(a) {
   return { cls: 'dot-grey', text: `Last active ${ago(a.last_seen_at)}` };
 }
 
+/**
+ * One agent's row (More → Agents, and its own Connect page): its status and activity, Read + write / Read only, and
+ * Revoke behind a confirm. reload: repaints the list after a change.
+ */
+export function agentRow(a, reload) {
+  const s = agentStatus(a);
+  const act = a.revoked_at || !a.last_seen_at ? null : activityLine(a);
+  const info = h('div', { class: 'more-row-text' },
+    h('p', { class: 'more-row-title' }, a.name),
+    h('p', { class: 'agent-status' }, h('span', { class: `dot ${s.cls}`, 'aria-hidden': 'true' }), s.text),
+    act?.text ? h('p', { class: 'agent-activity' }, act.text) : null);
+  if (a.revoked_at) return [mark(a.kind, a.name, 'sm'), info, h('span', { class: 'status status-forgotten' }, 'revoked')];
+
+  const setScope = async (scope) => {
+    if (scope === a.scope) return;
+    const before = a.scope;
+    try {
+      await api.updateAgent(a.id, { scope });
+      toast(scope === 'read' ? `${a.name} can only read now.` : `${a.name} can read and write now.`, {
+        undo: () => api.updateAgent(a.id, { scope: before }), onUndone: reload,
+      });
+      reload();
+    } catch (e) { toast(e.message, { error: true }); }
+  };
+  const group = `scope-${a.id}`;
+  const radio = (value, label) => h('label', { class: `seg-opt${a.scope === value ? ' is-on' : ''}` },
+    h('input', { type: 'radio', name: group, value, checked: a.scope === value, onchange: () => setScope(value) }), label);
+  const scope = h('fieldset', { class: 'seg' }, h('legend', { class: 'sr-only' }, `Access for ${a.name}`), radio('write', 'Read + write'), radio('read', 'Read only'));
+
+  const actions = h('div', { class: 'agent-actions' }, scope);
+  const revoke = h('button', {
+    type: 'button', class: 'btn btn-quiet btn-sm btn-danger',
+    onclick: () => {
+      const confirmBox = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': `Revoke ${a.name}?` },
+        h('p', {}, `Revoke ${a.name}? It loses access right away, and this can't be undone. What it saved stays in your brain.`),
+        h('div', { class: 'confirm-actions' },
+          h('button', {
+            type: 'button', class: 'btn btn-outline btn-sm btn-danger',
+            onclick: async () => {
+              try { await api.revokeAgent(a.id); toast(`${a.name} is revoked.`); reload(); } catch (e) { toast(e.message, { error: true }); }
+            },
+          }, `Revoke ${a.name}`),
+          h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: () => { confirmBox.remove(); revoke.hidden = false; revoke.focus(); } }, 'Cancel')));
+      revoke.hidden = true;
+      actions.after(confirmBox);
+      confirmBox.querySelector('button').focus();
+    },
+  }, 'Revoke');
+  actions.append(revoke);
+  return [mark(a.kind, a.name, 'sm'), info, actions];
+}
+
 /** One activity line per card (spec 6.20), by priority: handoff left > handoff picked up > not reading > today's counts. */
 export function activityLine(a) {
   if (!a.activity) return { text: `added ${plural(a.learned_count, 'thing')}` }; // a server from before phase 3a
   const parts = [];
   if (a.reads_today) parts.push(`read ${plural(a.reads_today, 'time')} today`);
-  if (a.learned_today) parts.push(`learned ${plural(a.learned_today, 'thing')} today`);
+  if (a.learned_today) parts.push(`saved ${plural(a.learned_today, 'thing')} today`);
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   const k = a.activity?.kind;
   if (k === 'handoff_left') return { text: [`Left a handoff ${ago(a.handoff_left_at)}`, ...parts].join(' · ') };
@@ -325,7 +411,7 @@ export function activityLine(a) {
 const CODE_LABEL = { bash: 'Terminal', toml: 'TOML', json: 'JSON', text: 'Message' };
 
 const FRESH = {
-  client: null, otherName: '', created: null, baseline: null, connected: false, learned: 0, skills: 0, busy: false, connectedAt: 0, tried: false, tryInfo: null, slow: false,
+  client: null, otherName: '', created: null, localWarn: null, baseline: null, connected: false, learned: 0, skills: 0, busy: false, connectedAt: 0, tried: false, tryInfo: null, slow: false,
   // Routines the other agents run (spec 6.15, round-3 pick B): offered once, after the agent connects.
   routines: null, moveSel: new Set(), moveDone: null,
 };
@@ -344,20 +430,33 @@ function renderFlow(main, preKind) {
   const name = () => flow.created?.agent.name ?? flow.client?.name ?? 'your agent';
 
   function paint() {
-    const picked = !!flow.created;
+    // warned: a cloud agent picked on a private address. It is told first, and no key is made until it goes on.
+    const warned = !flow.created && !!flow.localWarn;
+    const picked = !!flow.created || warned;
     const title = h('h1', { class: 'flow-title', id: 'flow-title' }, picked ? `Connect ${name()}` : 'Connect an agent');
     card.replaceChildren(title,
       h('ol', { class: 'steps' },
         step(1, picked ? 'done' : 'current', 'Pick an agent', picked ? h('p', { class: 'step-sub' }, name()) : pickStep()),
-        step(2, !picked ? 'todo' : flow.connected ? 'done' : 'current', picked ? `Add CarryBrain to ${name()}` : 'Copy one address', picked ? snippetStep() : null),
-        step(3, flow.connected ? 'done' : picked ? 'current' : 'todo', `${picked ? name() : 'The agent'} hands over what it knows`, picked ? waitStep() : null),
+        step(2, !picked ? 'todo' : flow.connected ? 'done' : 'current', picked ? `Add CarryBrain to ${name()}` : 'Copy one address', warned ? localStep() : picked ? snippetStep() : null),
+        step(3, flow.connected ? 'done' : flow.created ? 'current' : 'todo', `${picked ? name() : 'The agent'} hands over what it knows`, flow.created ? waitStep() : null),
         flow.connected ? step(4, flow.tried ? 'done' : 'current', flow.tried ? `${name()} read your brain` : 'Try it', tryStep()) : null),
       h('div', { class: 'flow-foot' },
         flow.connected
           ? h('a', { class: 'btn btn-main', href: '#/connect' }, 'Done')
-          : picked
+          : flow.created
             ? h('a', { class: 'btn btn-outline', href: '#/connect' }, 'Finish later')
             : h('a', { class: 'btn btn-quiet', href: '#/connect' }, 'Cancel')));
+  }
+
+  /** The warning, before any key: a cloud agent can't reach this address. Going on anyway makes the key. */
+  function localStep() {
+    const c = flow.localWarn.client;
+    return h('div', { class: 'snippet local-warn' },
+      publicWarning(c.name, flow.localWarn.mcpUrl),
+      h('p', { class: 'muted' }, `Once CarryBrain has a public address, open this page there. Or go on if ${c.name} can reach it some other way.`),
+      h('div', { class: 'inline-form' },
+        h('button', { type: 'button', class: 'btn btn-outline', disabled: flow.busy, onclick: () => create(c, true) }, 'Continue anyway'),
+        h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { flow.localWarn = null; flow.client = null; paint(); } }, 'Pick another agent')));
   }
 
   function step(n, stateName, label, content) {
@@ -389,11 +488,20 @@ function renderFlow(main, preKind) {
       }, mark(c.kind, c.name, 'sm'), c.name))));
   }
 
-  async function create(c) {
+  async function create(c, anyway = false) {
     flow.busy = true;
     flow.client = c;
     try {
-      const { agents } = await api.agents();
+      const { agents, public_url: pub } = await api.agents();
+      const mcpUrl = `${pub || location.origin}/mcp`;
+      if (!anyway && PROMPT_KINDS.includes(c.kind) && isPrivateAddress(mcpUrl)) {
+        flow.localWarn = { client: c, mcpUrl };
+        flow.busy = false;
+        paint();
+        card.querySelector('.warn')?.scrollIntoView?.({ block: 'nearest' });
+        return;
+      }
+      flow.localWarn = null;
       const same = agents.filter((a) => !a.revoked_at && (a.name === c.name || a.name.startsWith(`${c.name} `))).length;
       flow.created = await api.addAgent(same ? `${c.name} ${same + 1}` : c.name, c.kind);
       flow.baseline = { last_seen_at: flow.created.agent.last_seen_at, learned_count: flow.created.agent.learned_count };
@@ -408,12 +516,14 @@ function renderFlow(main, preKind) {
   function snippetStep() {
     const r = flow.created;
     const s = r.snippets.find((x) => x.client === r.recommended_snippet) ?? r.snippets[0];
-    const isLocal = /\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(r.mcp_url);
+    // A cloud agent on a private address: the warning comes first, above anything to copy.
+    const warn = PROMPT_KINDS.includes(r.agent.kind) && isPrivateAddress(r.mcp_url) ? publicWarning(s.title, r.mcp_url) : null;
     const copy = copyBtn;
     const showRule = s.house_rule_file || !s.code.includes(r.house_rule);
     if (s.chat_setup) {
       // One paste: the agent adds the connector, saves the house rule and reads the brief (which shows here as connected).
       return h('div', { class: 'snippet' },
+        warn,
         h('p', { class: 'conn-step' }, `Paste this into a new ${s.title} chat`),
         h('p', { class: 'muted' }, `${s.title} adds the connector, keeps the rule for every chat, and reads your brain once to check it works.`),
         h('div', { class: 'code code-text' },
@@ -437,12 +547,10 @@ function renderFlow(main, preKind) {
                 h('span', {}, 'Instructions'),
                 h('button', { type: 'button', class: 'btn btn-copy', onclick: copy(r.house_rule, 'Copy') }, 'Copy')),
               h('pre', { tabindex: '0', 'aria-label': 'House rule' }, h('code', {}, r.house_rule)))) : null),
-        s.client === 'grok_bot' && isLocal ? h('div', { class: 'warn', role: 'note' },
-          h('p', { class: 'warn-title' }, `${s.title} needs a public address`),
-          h('p', {}, `${s.title} runs in the cloud, so it can't reach ${r.mcp_url}. Use the hosted version, or run scripts/tunnel.sh, which gives CarryBrain a public https address.`)) : null,
         s.docs_url ? h('p', { class: 'fineprint' }, h('a', { href: s.docs_url, target: '_blank', rel: 'noopener' }, `${s.title} setup docs`)) : null);
     }
     return h('div', { class: 'snippet' },
+      warn,
       s.steps.length ? h('ol', { class: 'snippet-steps' }, s.steps.map((t) => h('li', {}, t))) : null,
       h('div', { class: `code code-${s.language}` },
         h('div', { class: 'code-head' },
@@ -466,9 +574,6 @@ function renderFlow(main, preKind) {
             h('span', {}, CODE_LABEL[s.file_sync.language] ?? 'Terminal'),
             h('button', { type: 'button', class: 'btn btn-copy', onclick: copy(s.file_sync.code, 'Copy') }, 'Copy')),
           h('pre', { tabindex: '0', 'aria-label': 'File sync commands' }, h('code', {}, s.file_sync.code))) : null) : null,
-      s.client === 'grok_bot' && isLocal ? h('div', { class: 'warn', role: 'note' },
-        h('p', { class: 'warn-title' }, `${s.title} needs a public address`),
-        h('p', {}, `${s.title} runs in the cloud, so it can't reach ${r.mcp_url}. Use the hosted version, or run scripts/tunnel.sh, which gives CarryBrain a public https address.`)) : null,
       !s.verified ? h('p', { class: 'fineprint' }, "Setup steps for this agent aren't confirmed yet.") : null,
       s.docs_url ? h('p', { class: 'fineprint' }, h('a', { href: s.docs_url, target: '_blank', rel: 'noopener' }, `${s.title} setup docs`)) : null);
   }
@@ -478,8 +583,9 @@ function renderFlow(main, preKind) {
       return h('p', { class: 'waiting', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), `Waiting for ${name()} to connect…`);
     }
     const learned = flow.skills
-      ? `${name()} learned ${plural(flow.learned, 'fact')} and ${plural(flow.skills, 'skill')}`
-      : `${name()} learned ${plural(flow.learned, 'thing')}`;
+      // "saved": every save it made, held ones too; the Brain page's banner counts what went live ("handed over").
+      ? `${name()} saved ${plural(flow.learned, 'fact')} and ${plural(flow.skills, 'skill')}`
+      : `${name()} saved ${plural(flow.learned, 'thing')}`;
     return h('div', {},
       h('div', { class: 'learned', role: 'status' },
         h('p', { class: 'learned-big' }, flow.learned || flow.skills ? learned : `${name()} is connected`),

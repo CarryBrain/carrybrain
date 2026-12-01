@@ -8,7 +8,7 @@
 // Jev answers with probabilities; the policy (what a probability means for the save) lives in code
 // here, in decideFromJev(), with every threshold in JEV_THRESHOLDS.
 
-import { handoffHoldReasons, holdReasons, isConflict, skillHoldReasons, type SourceKind } from './rules.js';
+import { handoffHoldReasons, holdReasons, isConflict, isRestatement, skillHoldReasons, type SourceKind } from './rules.js';
 
 // ---------------------------------------------------------------- shared types
 
@@ -85,7 +85,10 @@ export class RulesJudge implements Judge {
 
   decide(input: JudgeInput): Verdict {
     const conflict = input.explicitReplace ? undefined : input.sameTopic.find((f) => isConflict(f.norm, input.norm));
-    return { judge: 'rules', holdReasons: holdReasons(input.text, input.source_kind), replaces: conflict?.id };
+    // A save that only says a live fact of its topic again ("Sam uses pnpm in every repo." after "Uses pnpm, never
+    // npm, in all repos.") is a second source for it, not a new fact.
+    const same = conflict || input.explicitReplace ? undefined : input.sameTopic.find((f) => isRestatement(input.text, f.text));
+    return { judge: 'rules', holdReasons: holdReasons(input.text, input.source_kind), replaces: conflict?.id, ...(same ? { mergeInto: same.id } : {}) };
   }
 
   async judge(input: JudgeInput): Promise<Verdict> {

@@ -1,8 +1,10 @@
 // "Needs a look" (round 14, spec 7.5): one compact list of everything that waits for the owner. Filter chips by kind,
 // rows with a checkbox, Approve / Dismiss per row and for the selection (one event, one Undo), and a row opens in
 // place to show all of it. The Brain page shows every kind; the Skills and Routines pages show only theirs.
-// Items that are not plain approve-or-dismiss (two agents disagree, a forget request, the weekly "Still true?")
-// have no checkbox: they open with their own answers.
+// Words (audit fix, one pair per meaning): something that waits and isn't live yet is Approve / Dismiss; something
+// live you are checking (a request to remove it, the weekly "Still true?", a handover) is Keep / Remove.
+// Items that are not plain approve-or-dismiss (two agents disagree, a remove request, "Still true?") have no
+// checkbox: a remove request and "Still true?" answer Keep / Remove on the row; a disagreement opens with Choose.
 
 import { api } from './api.js';
 import { renderMarkdown } from './md.js';
@@ -89,7 +91,7 @@ export function reviewRow(item, now = new Date()) {
   }
   if (item.kind === 'forget') {
     return {
-      key: `fact:${f.id}`, group: 'facts', tag: 'Forget?', title: item.target ? item.target.text : f.text, sub: `${by(f)} asked to forget this`,
+      key: `fact:${f.id}`, group: 'facts', tag: 'Remove?', title: item.target ? item.target.text : f.text, sub: `${by(f)} asked to remove this`,
       reason: { text: `From ${by(f)} · ${day(f.created_at, now)}`, flag: false }, bulk: null,
     };
   }
@@ -142,20 +144,33 @@ export function openReviewAt(key) {
   if (key) state.expanded.add(key);
 }
 
+/** A row decided elsewhere on the page (the focus strip): drop it from the cached list and fetch it again. */
+export function forgetReviewRow(key) {
+  state.items = (state.items ?? []).filter((it) => reviewRow(it).key !== key);
+  state.stale = true;
+}
+
+/** Opens the list on one kind ('skills', 'routines'…), e.g. from a handover review. */
+export function openReviewFilter(group) {
+  state.open = true;
+  state.filter = group ?? 'all';
+}
+
 // ---------------------------------------------------------------- the list
 
 /**
  * The "Needs a look" list. count: how many wait (the header's number, before the list loads). only: 'skills' or
- * 'routines' on those pages (that kind only, no chips, always open). reload: repaints the page after a decision.
+ * 'routines' on those pages (that kind only, no chips, always open). hide: a row key asked elsewhere on the page (the
+ * focus strip asks an agent's focus suggestion), left out here. reload: repaints the page after a decision.
  */
-export function paintBar(slot, count, reload, { only = null } = {}) {
+export function paintBar(slot, count, reload, { only = null, hide = null } = {}) {
   if (!count) { slot.replaceChildren(); return; }
   const open = only ? true : state.open;
   const headId = `needs-title${only ? `-${only}` : ''}`;
   const title = h('h2', { class: 'needs-title', id: headId, tabindex: '-1' }, 'Needs a look', h('span', { class: 'needs-count' }, String(count)));
   const toggle = only ? null : h('button', {
     type: 'button', class: 'link-btn needs-toggle', 'aria-expanded': String(open), 'aria-controls': 'needs-body',
-    onclick: () => { state.open = !state.open; paintBar(slot, count, reload, { only }); slot.querySelector('.needs-toggle')?.focus(); },
+    onclick: () => { state.open = !state.open; paintBar(slot, count, reload, { only, hide }); slot.querySelector('.needs-toggle')?.focus(); },
   }, open ? 'Hide' : 'Show');
   const body = h('div', { class: 'needs-body', id: 'needs-body' });
   slot.replaceChildren(h('section', { class: `needs${open ? ' is-open' : ''}`, 'aria-labelledby': headId },
@@ -163,7 +178,7 @@ export function paintBar(slot, count, reload, { only = null } = {}) {
     open ? body : null));
   if (state.focusHead) { state.focusHead = false; title.focus(); }
   if (!open) return;
-  const draw = (items) => paintList(body, items, { only, reload, repaint: () => draw(items) });
+  const draw = (items) => paintList(body, hide ? items.filter((it) => reviewRow(it).key !== hide) : items, { only, reload, repaint: () => draw(items) });
   if (state.items) draw(state.items); else body.replaceChildren(loading());
   // A search or a repaint with the same count keeps the list; a decision (done) or a new count fetches it again.
   if (state.items && !state.stale && state.count === `${only}:${count}`) return;
@@ -172,7 +187,7 @@ export function paintBar(slot, count, reload, { only = null } = {}) {
   api.review().then((r) => {
     state.items = r.items;
     if (body.isConnected) draw(r.items);
-  }).catch((e) => { if (body.isConnected && !state.items) body.replaceChildren(errorBox(e.message, () => paintBar(slot, count, reload, { only }))); });
+  }).catch((e) => { if (body.isConnected && !state.items) body.replaceChildren(errorBox(e.message, () => paintBar(slot, count, reload, { only, hide }))); });
 }
 
 function paintList(body, items, { only, reload, repaint }) {
@@ -233,14 +248,16 @@ function paintList(body, items, { only, reload, repaint }) {
     approveAll, dismissAll,
     h('span', { class: 'needs-selected', 'aria-live': 'polite' }, n ? `${n} selected` : ''));
 
-  const list = h('ul', { class: 'needs-list' }, shown.map(({ item, row }) => rowView(item, row, { repaint, done, body })));
-  body.replaceChildren(...[chips, selectable.length ? toolbar : null, list].filter(Boolean));
+  const pickable = selectable.length > 1;
+  const list = h('ul', { class: 'needs-list' }, shown.map(({ item, row }) => rowView(item, row, { repaint, done, body, pickable })));
+  // Select all and the bulk buttons only help with two or more: one row has its own Approve and Dismiss.
+  body.replaceChildren(...[chips, pickable ? toolbar : null, list].filter(Boolean));
 }
 
-function rowView(item, row, { repaint, done, body }) {
+function rowView(item, row, { repaint, done, body, pickable }) {
   const open = state.expanded.has(row.key);
   const id = `nrow-${row.key.replace(':', '-')}`;
-  const check = row.bulk
+  const check = row.bulk && pickable
     ? h('input', {
       type: 'checkbox', class: 'nrow-check', checked: state.selected.has(row.key), 'aria-label': `Select ${row.tag}: ${row.title}`,
       onchange: (e) => {
@@ -265,10 +282,15 @@ function rowView(item, row, { repaint, done, body }) {
     } catch (e) { toast(e.message, { error: true }); btn.disabled = false; }
   };
   const one = singleActions(item);
-  const actions = row.bulk
-    ? [h('button', { type: 'button', class: 'nrow-btn nrow-approve', 'aria-label': `Approve: ${row.title}`, onclick: (e) => act(e.currentTarget, one.approve, one.approved) }, 'Approve'),
-      h('button', { type: 'button', class: 'nrow-btn', 'aria-label': `Dismiss: ${row.title}`, onclick: (e) => act(e.currentTarget, one.dismiss, one.dismissed) }, 'Dismiss')]
-    : [h('button', { type: 'button', class: 'nrow-btn nrow-approve', 'aria-expanded': String(open), 'aria-controls': `${id}-detail`, onclick: toggle }, open ? 'Close' : 'Decide')];
+  const actions = one.keep
+    // Something live you are checking: Keep (the strong one) or Remove, right on the row.
+    ? [h('button', { type: 'button', class: 'nrow-btn nrow-approve', 'aria-label': `Keep: ${row.title}`, onclick: (e) => act(e.currentTarget, one.keep, one.kept) }, 'Keep'),
+      h('button', { type: 'button', class: 'nrow-btn', 'aria-label': `Remove: ${row.title}`, onclick: (e) => act(e.currentTarget, one.remove, one.removed) }, 'Remove')]
+    : row.bulk
+    // A flagged item may be an attack: Dismiss is the strong button there, Approve the quiet one.
+    ? [h('button', { type: 'button', class: `nrow-btn${row.reason.flag ? '' : ' nrow-approve'}`, 'aria-label': `Approve: ${row.title}`, onclick: (e) => act(e.currentTarget, one.approve, one.approved) }, row.reason.flag ? 'Approve anyway' : 'Approve'),
+      h('button', { type: 'button', class: `nrow-btn${row.reason.flag ? ' nrow-approve' : ''}`, 'aria-label': `Dismiss: ${row.title}`, onclick: (e) => act(e.currentTarget, one.dismiss, one.dismissed) }, 'Dismiss')]
+    : [h('button', { type: 'button', class: 'nrow-btn nrow-approve', 'aria-expanded': String(open), 'aria-controls': `${id}-detail`, onclick: toggle }, open ? 'Close' : 'Choose')];
   const detail = open ? h('div', { class: 'nrow-detail', id: `${id}-detail` }, detailView(item, act)) : null;
   return h('li', { class: `nrow${open ? ' is-open' : ''}`, id },
     h('div', { class: 'nrow-line' },
@@ -282,8 +304,23 @@ function rowView(item, row, { repaint, done, body }) {
     detail);
 }
 
-/** A row's own Approve and Dismiss (the same endpoints and words as before round 14). */
-function singleActions(item) {
+/**
+ * A row's own answers: Approve and Dismiss for something waiting; Keep and Remove (keep, kept, remove, removed) for
+ * something live being checked: an agent's request to remove a fact, and "Still true?". Exported for the focus strip.
+ */
+export function singleActions(item) {
+  if (item.kind === 'forget') {
+    return {
+      keep: () => api.decide(item.fact.id, 'dismiss'), kept: 'Kept. Agents still know it.',
+      remove: () => api.decide(item.fact.id, 'approve'), removed: 'Removed. It stays in history.',
+    };
+  }
+  if (item.kind === 'stale') {
+    return {
+      keep: () => api.decide(item.fact.id, 'keep'), kept: 'Kept. Marked as still true.',
+      remove: () => api.decide(item.fact.id, 'forget'), removed: 'Removed. It stays in history.',
+    };
+  }
   if (item.kind === 'skill') {
     const s = item.skill;
     return {
@@ -448,18 +485,18 @@ function forgetView(item, decide) {
     meta(`Asked by ${by(f)} · ${day(f.created_at)}${said ? ` · “${said}”` : ''}`),
     h('div', { class: 'review-actions' },
       h('button', { type: 'button', class: 'btn btn-main btn-sm', onclick: (e) => decide(e.currentTarget, 'dismiss', {}, 'Kept. Agents still know it.') }, 'Keep'),
-      h('button', { type: 'button', class: 'btn btn-outline btn-sm', onclick: (e) => decide(e.currentTarget, 'approve', {}, 'Forgotten. It stays in history.') }, 'Forget')));
+      h('button', { type: 'button', class: 'btn btn-outline btn-sm', onclick: (e) => decide(e.currentTarget, 'approve', {}, 'Removed. It stays in history.') }, 'Remove')));
 }
 
-/** "Still true?": the weekly old fact. Keep confirms it, Update saves a new version, Forget forgets it. */
+/** "Still true?": the weekly old fact. Keep confirms it, Edit saves a new version, Remove forgets it. */
 function staleView(item, decide) {
   const f = item.fact;
   const text = h('p', { class: 'nrow-full' }, f.text);
   const actions = h('div', { class: 'review-actions' });
   const normal = () => actions.replaceChildren(
     h('button', { type: 'button', class: 'btn btn-main btn-sm', onclick: (e) => decide(e.currentTarget, 'keep', {}, 'Kept. Marked as still true.') }, 'Keep'),
-    h('button', { type: 'button', class: 'btn btn-outline btn-sm', onclick: editing }, 'Update'),
-    h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: (e) => decide(e.currentTarget, 'forget', {}, 'Forgotten. It stays in history.') }, 'Forget'));
+    h('button', { type: 'button', class: 'btn btn-outline btn-sm', onclick: editing }, 'Edit'),
+    h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: (e) => decide(e.currentTarget, 'forget', {}, 'Removed. It stays in history.') }, 'Remove'));
   const editing = () => {
     const ta = editor(f.text);
     text.replaceWith(ta);

@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module from the web UI
 import { SECTIONS, age, conflictLabels, focusSince, groupProfile, sectionFor, whyLine } from '../web/profile.js';
+// @ts-expect-error plain JS module
+import { topicLabel } from '../web/ui.js';
 
 describe('sectionFor', () => {
   it('maps the usual topics', () => {
@@ -10,7 +12,10 @@ describe('sectionFor', () => {
     expect(sectionFor('style')).toBe('how');
     expect(sectionFor('preferences')).toBe('how');
     expect(sectionFor('projects')).toBe('projects');
-    expect(sectionFor('clients')).toBe('projects');
+    expect(sectionFor('clients')).toBe('clients');
+    expect(sectionFor('customer notes')).toBe('clients');
+    expect(sectionFor('project:orbit')).toBe('projects');
+    expect(sectionFor('goals')).toBe('other');
     expect(sectionFor('stack')).toBe('stack');
     expect(sectionFor('rules')).toBe('rules');
     expect(sectionFor('Security')).toBe('rules');
@@ -22,7 +27,7 @@ describe('sectionFor', () => {
     expect(sectionFor('general')).toBe('other');
     expect(sectionFor('reference')).toBe('other');
     expect(sectionFor('')).toBe('other');
-    expect(SECTIONS.map((s: any) => s.key)).toEqual(['who', 'how', 'projects', 'stack', 'rules', 'other']);
+    expect(SECTIONS.map((s: any) => s.key)).toEqual(['who', 'how', 'projects', 'clients', 'stack', 'rules', 'other']);
   });
 });
 
@@ -34,11 +39,11 @@ describe('groupProfile', () => {
       topics: [{ topic: 'clients', count: 9 }, { topic: 'stack', count: 1 }, { topic: 'projects', count: 1 }, { topic: 'music', count: 1 }, { topic: 'about me', count: 1 }],
     };
     const s = groupProfile(data);
-    expect(s.map((x: any) => x.key)).toEqual(['who', 'projects', 'stack', 'other']);
-    const projects = s.find((x: any) => x.key === 'projects');
-    expect(projects.total).toBe(10);
-    expect(projects.topics.map((t: any) => t.topic)).toEqual(['clients', 'projects']);
-    expect(projects.facts.map((f: any) => f.id)).toEqual([2, 3]);
+    expect(s.map((x: any) => x.key)).toEqual(['who', 'projects', 'clients', 'stack', 'other']);
+    const clients = s.find((x: any) => x.key === 'clients');
+    expect(clients.total).toBe(9);
+    expect(clients.facts.map((f: any) => f.id)).toEqual([2]);
+    expect(s.find((x: any) => x.key === 'projects').facts.map((f: any) => f.id)).toEqual([3]);
     // Nothing is lost: every fact shown is in exactly one section.
     expect(s.flatMap((x: any) => x.facts).length).toBe(data.facts.length);
   });
@@ -84,5 +89,15 @@ describe('decisions, lessons and focus (spec 6.23, round-12 pick A)', () => {
     expect(whyLine({ type: 'lesson', why: 'It broke all emails', project: 'carrybrain', created_at: '2026-11-29T10:00:00Z' }, now)).toBe('It broke all emails · carrybrain · 29 Nov');
     expect(focusSince({ days: 2, set_by: { agent_id: null } })).toBe('set 2 days ago');
     expect(focusSince({ days: 0, set_by: { agent_id: 3, name: 'Codex' } })).toBe('set by Codex today');
+  });
+});
+
+describe('topicLabel', () => {
+  it('capitalises a topic and shows a project topic by its name only', () => {
+    expect(topicLabel('stack')).toBe('Stack');
+    expect(topicLabel('project:orbit')).toBe('Orbit');
+    expect(topicLabel('Project: helio solar')).toBe('Helio solar');
+    expect(topicLabel('project:')).toBe('Project:');
+    expect(topicLabel(null)).toBe(null);
   });
 });

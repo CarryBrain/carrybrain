@@ -1,6 +1,7 @@
-// First run (spec 7, round-11 pick 2B): "Setting up your brain". While the brain is empty, or while a setup this
-// browser started is still open, the Brain page follows `npx @carrybrain/cli` in the terminal: signed in, each agent
-// connected, what the scan found, then "Try it", which ticks itself off when an agent reads the brain.
+// First run (spec 7, round-11 pick 2B): "Setting up your brain". While the brain is empty, the Brain page offers two
+// equal ways in (the terminal command, or one message for Grok Bot or another chat agent) and follows along: signed
+// in, each agent connected, what the scan found, then "Try it", which ticks itself off when an agent reads the brain.
+// Once anything is saved the normal Brain page shows (audit fix: the setup screen used to outstay its welcome).
 // The helpers at the top have no DOM, so test/firstrun.test.ts runs them in Node.
 
 import { api } from './api.js';
@@ -11,10 +12,6 @@ import { copyText, h, icon, mark, plural, toast } from './ui.js';
 export const SETUP_POLL_MS = 3000;
 /** A question every brain can answer, even one with few facts. */
 export const TRY_PROMPT = 'What do you know about me?';
-/** A setup left open this long is over: the normal Brain page shows again. */
-export const SETUP_OPEN_MS = 24 * 3600_000;
-
-const FLAG = 'cb-firstrun';
 const COPIED = 'cb-firstrun-copied';
 
 /** "Codex on mbp" -> { name: 'Codex', host: 'mbp' }. Names without " on " stay whole. */
@@ -48,26 +45,13 @@ export function setupState({ agents = [], hooks = [], draft = null, total = 0, c
   return { signedIn: !!login || connected.length > 0, viaLogin: !!login, connected, draft, total, read };
 }
 
-/**
- * Whether the Brain page shows the first run: always while the brain is empty, and after that while a setup this
- * browser started is still open (stored: { state: 'active' | 'done', at }), for at most SETUP_OPEN_MS.
- */
-export function showFirstRun({ empty, stored, now = Date.now() }) {
-  if (empty) return true;
-  return stored?.state === 'active' && Number.isFinite(stored.at) && now - stored.at < SETUP_OPEN_MS;
+/** Whether the Brain page shows the first run: only while the brain is empty (nothing saved, waiting or handed off). */
+export function showFirstRun({ empty }) {
+  return !!empty;
 }
 
 // ---------------------------------------------------------------- storage (a blocked storage only loses the memory)
 
-let memory = null;
-export function readFlag() {
-  try { const v = JSON.parse(localStorage.getItem(FLAG) ?? 'null'); if (v) memory = v; } catch { /* use memory */ }
-  return memory;
-}
-function writeFlag(state) {
-  memory = { state, at: state === 'active' && memory?.state === 'active' ? memory.at : Date.now() };
-  try { localStorage.setItem(FLAG, JSON.stringify(memory)); } catch { /* memory only */ }
-}
 let copiedMem = null;
 function readCopied() {
   try { return sessionStorage.getItem(COPIED) ?? copiedMem; } catch { return copiedMem; }
@@ -84,7 +68,6 @@ function writeCopied(iso) {
  * onNeeds(n): the "needs a look" count, for the tab's dot. onDone: the setup is finished (show the normal Brain page). Returns the cleanup.
  */
 export function renderFirstRun(main, { agentsRes, data, onNeeds, onDone }) {
-  if (data.total === 0 && readFlag()?.state !== 'active') writeFlag('active');
   let agents = agentsRes;
   let brain = data;
   let draft = null;
@@ -97,9 +80,7 @@ export function renderFirstRun(main, { agentsRes, data, onNeeds, onDone }) {
     const s = setupState({ agents: agents.agents, hooks: agents.hooks, draft, total: brain.total, copiedAt: readCopied() });
     const base = agents.public_url || location.origin;
     const rows = [];
-    rows.push(row(s.signedIn ? 'done' : 'current', null, s.signedIn ? 'Signed in' : 'Run this in your terminal',
-      s.signedIn ? null : h('div', { class: 'setup-cmd' }, setupBox(base), h('p', { class: 'fineprint' }, 'It signs you in, connects your agents and offers to bring in what they know. This page ticks off each step.')),
-      s.signedIn ? null : 'Waiting…'));
+    if (s.signedIn) rows.push(row('done', null, 'Signed in'));
     for (const a of s.connected) {
       const { name, host } = splitAgentName(a.name);
       rows.push(row('done', mark(a.kind, name, 'sm'), h('span', {}, `${name} connected`, host ? h('span', { class: 'setup-host' }, ` on ${host}`) : null)));
@@ -121,21 +102,29 @@ export function renderFirstRun(main, { agentsRes, data, onNeeds, onDone }) {
           '. Or skip it: your agents save what lasts as you work.')));
     }
 
-    const tryIt = s.connected.length ? tryStep(s, rows.length + (found ? 1 : 0) + 1) : null;
-    // An empty brain is this page, so the way out appears once there are facts.
-    const done = s.total > 0
-      ? h('button', { type: 'button', class: 'btn btn-main', onclick: () => { writeFlag('done'); onDone(); } }, 'Open your brain')
-      : null;
+    const tryIt = s.connected.length ? tryStep(s) : null;
+    // Not signed in yet: two equal ways in. A terminal, or one message for a chat agent (no terminal needed).
+    const choices = s.signedIn ? null : h('div', { class: 'setup-choices' },
+      h('section', { class: 'setup-choice', 'aria-labelledby': 'choice-cli' },
+        h('h2', { class: 'setup-choice-title', id: 'choice-cli' }, 'Use agents in a terminal?'),
+        h('p', { class: 'setup-sub' }, 'Claude Code, Codex, Cursor: run this once. It signs you in and connects each one.'),
+        h('div', { class: 'setup-cmd' }, setupBox(base))),
+      h('section', { class: 'setup-choice', 'aria-labelledby': 'choice-chat' },
+        h('h2', { class: 'setup-choice-title', id: 'choice-chat' }, 'Use Grok Bot or another web or chat agent?'),
+        h('p', { class: 'setup-sub' }, 'Copy one message into a new chat. It connects itself, no terminal needed.'),
+        h('div', { class: 'setup-choice-actions' },
+          h('a', { class: 'btn btn-main', href: '#/connect/new/grok_bot' }, 'Copy one message'),
+          h('a', { class: 'setup-alt', href: '#/connect/new' }, 'Another chat agent'))));
 
     const focused = card.contains(document.activeElement) ? document.activeElement?.dataset?.focus : null;
     card.replaceChildren(...[ // a null would become the text "null"
       h('h1', { class: 'setup-title', id: 'setup-title' }, 'Setting up your brain'),
-      h('p', { class: 'setup-lede' }, 'Keep your terminal open. This page follows along.'),
-      h('ol', { class: 'setup-list' }, rows),
+      h('p', { class: 'setup-lede' }, s.signedIn ? 'This page follows along as your agents connect.' : 'Connect your first agent. This page follows along.'),
+      choices,
+      rows.length ? h('ol', { class: 'setup-list' }, rows) : null,
       found, tryIt,
       h('div', { class: 'setup-foot' },
-        h('a', { class: 'setup-alt', href: '#/connect' }, 'See every way to connect'),
-        done)].filter(Boolean));
+        h('a', { class: 'setup-alt', href: '#/connect' }, 'See every way to connect'))].filter(Boolean));
     if (focused) card.querySelector(`[data-focus="${focused}"]`)?.focus();
   }
 
@@ -154,7 +143,7 @@ export function renderFirstRun(main, { agentsRes, data, onNeeds, onDone }) {
         body));
   }
 
-  function tryStep(s, n) {
+  function tryStep(s) {
     const only = s.connected.length === 1 ? splitAgentName(s.connected[0].name).name : null;
     const copied = readCopied();
     let status;
@@ -180,7 +169,7 @@ export function renderFirstRun(main, { agentsRes, data, onNeeds, onDone }) {
       },
     }, 'Copy', icon('copy', 14));
     return h('section', { class: 'setup-try', 'aria-labelledby': 'setup-try-title' },
-      h('h2', { class: 'setup-try-title', id: 'setup-try-title' }, h('span', { class: 'connect-num setup-num', 'aria-hidden': 'true' }, String(n)), 'Try it'),
+      h('h2', { class: 'setup-try-title', id: 'setup-try-title' }, 'Try it'),
       h('div', { class: 'cmd setup-try-cmd' }, h('code', { class: 'cmd-text', 'aria-label': 'Prompt' }, TRY_PROMPT), copy),
       h('p', { class: 'setup-sub' }, `Paste it into ${only ?? 'any connected agent'}. We'll show it reading your brain here.`),
       status);
@@ -194,8 +183,8 @@ export function renderFirstRun(main, { agentsRes, data, onNeeds, onDone }) {
         if (stopped) return;
         agents = a; brain = b; draft = d.draft;
         onNeeds?.(b.needs_a_look);
-        // Storage blocked and the brain is no longer empty: nothing remembers the setup, so the Brain page shows.
-        if (!showFirstRun({ empty: isEmpty(b), stored: readFlag() })) { stopped = true; onDone(); return; }
+        // Something is saved: the Brain page takes over (with its one-time "Try it" line).
+        if (!showFirstRun({ empty: isEmpty(b) })) { stopped = true; onDone(); return; }
         paint();
       } catch { /* next tick */ }
     }

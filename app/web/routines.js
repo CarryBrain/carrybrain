@@ -145,7 +145,8 @@ function routineRow(r, agents) {
   return h('tr', {},
     h('td', { class: 'rt-when', 'data-label': 'When', title: r.cron ? `cron: ${r.cron}` : null }, r.schedule),
     h('td', { class: 'rt-name', 'data-label': 'Routine' }, h('span', {}, r.name),
-      r.skill ? h('a', { class: 'rt-sub rt-skill', href: r.skill.live ? `#/skills/${r.skill.id}` : null }, `uses ${r.skill.name}`) : null),
+      r.skill ? h('a', { class: 'rt-sub rt-skill', href: r.skill.live ? `#/skills/${r.skill.id}` : r.skill.waiting ? '#/skills' : null },
+        `uses ${r.skill.name}`, r.skill.waiting ? h('span', { class: 'rt-waiting' }, ' (waiting for your OK)') : null) : null),
     agentCell,
     h('td', { class: 'rt-actions' }, targets.length ? select : null, remove));
 }

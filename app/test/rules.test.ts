@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTopic, detectSecret, holdReasons, isConflict, luhnValid, normalize, shannonEntropy } from '../src/rules.js';
+import { cleanTopic, detectSecret, holdReasons, isConflict, isRestatement, luhnValid, normalize, shannonEntropy } from '../src/rules.js';
 
 describe('detectSecret: refused', () => {
   const secrets: Array<[string, string]> = [
@@ -152,4 +152,40 @@ it('cleanTopic', () => {
   expect(cleanTopic('  Stack ')).toBe('stack');
   expect(cleanTopic('')).toBe('general');
   expect(cleanTopic(undefined)).toBe('general');
+});
+
+describe('labelled secrets with words in between (audit 1 Dec)', () => {
+  it('refuses a password named by what it opens', () => {
+    for (const t of [
+      "Sam's password for the Neon dashboard is hunter2-neon.",
+      'The API key for Stripe test mode is sk_live_abc123x',
+      'Passphrase of the backup disk: correct-horse-9',
+    ]) expect(detectSecret(t), t).not.toBeNull();
+  });
+  it('lets rules and limits through', () => {
+    for (const t of [
+      'The password policy for staff is strict',
+      'API key rotation for all services is every 90 days',
+      'Password reset for the admin panel is handled by Clerk',
+      'The access key for the shared drive is in 1Password',
+    ]) expect(detectSecret(t), t).toBeNull();
+  });
+});
+
+describe('isRestatement (the rules judge merges a save that only says a live fact again)', () => {
+  it('a shorter way of saying the same thing, with or without a leading name', () => {
+    expect(isRestatement('Sam uses pnpm in every repo.', 'Uses pnpm, never npm, in all repos.')).toBe(true);
+    expect(isRestatement('Uses pnpm in all repos', 'Sam uses pnpm in every repo.')).toBe(true);
+    expect(isRestatement('Deploys go to Vercel.', 'Deploys go to Vercel; previews on every PR.')).toBe(true);
+  });
+  it('never when the new text adds something, names a negated thing, or changes the subject', () => {
+    // Adds "never npm": a new fact (the agent can replace).
+    expect(isRestatement('Uses pnpm, never npm, in all repos.', 'Sam uses pnpm in every repo.')).toBe(false);
+    expect(isRestatement('Uses npm in all repos.', 'Uses pnpm, never npm, in all repos.')).toBe(false);
+    expect(isRestatement('Postgres runs on Neon in production.', 'Redis runs on Neon in production.')).toBe(false);
+    expect(isRestatement('Tests run with Jest.', 'Tests run with Vitest; end-to-end tests with Playwright.')).toBe(false);
+    expect(isRestatement('Budget is 800 EUR a month.', 'Budget is 500 EUR a month.')).toBe(false);
+    // Too short to tell.
+    expect(isRestatement('Uses pnpm.', 'Uses pnpm, never npm, in all repos.')).toBe(false);
+  });
 });

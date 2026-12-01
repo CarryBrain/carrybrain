@@ -87,9 +87,11 @@ export class RoutineBook {
 
   private skillRef(root: number | null) {
     if (root === null) return null;
-    const s = this.db.prepare(`SELECT id, name, slug FROM skills WHERE root_id = ? AND status = 'live' ORDER BY id DESC LIMIT 1`).get(root) as { id: number; name: string; slug: string } | undefined
-      ?? this.db.prepare(`SELECT id, name, slug FROM skills WHERE root_id = ? ORDER BY id DESC LIMIT 1`).get(root) as { id: number; name: string; slug: string } | undefined;
-    return s ? { id: s.id, root_id: root, name: s.name, live: this.db.prepare(`SELECT COUNT(*) FROM skills WHERE root_id = ? AND status = 'live'`).pluck().get(root) === 1 } : null;
+    type S = { id: number; name: string; slug: string; status: string };
+    const s = this.db.prepare(`SELECT id, name, slug, status FROM skills WHERE root_id = ? AND status = 'live' ORDER BY id DESC LIMIT 1`).get(root) as S | undefined
+      ?? this.db.prepare(`SELECT id, name, slug, status FROM skills WHERE root_id = ? ORDER BY id DESC LIMIT 1`).get(root) as S | undefined;
+    // waiting: no live version yet, and the newest one waits for the owner's OK (the routine says so).
+    return s ? { id: s.id, root_id: root, name: s.name, live: s.status === 'live', waiting: s.status === 'held' } : null;
   }
 
   view(r: RoutineRow, names = this.agents()) {

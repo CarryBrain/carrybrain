@@ -22,6 +22,18 @@ beforeEach(() => {
 });
 afterEach(() => { t.close(); rmSync(dir, { recursive: true, force: true }); });
 
+describe('restatements (rules judge)', () => {
+  it('"Sam uses pnpm in every repo." after "Uses pnpm, never npm, in all repos." adds a source, not a second fact', async () => {
+    const a = await brain.save(codex, { text: 'Uses pnpm, never npm, in all repos.', topic: 'stack', source_kind: 'agent' });
+    const b = await brain.save(claude, { text: 'Sam uses pnpm in every repo.', topic: 'stack', source_kind: 'agent' });
+    expect(b).toMatchObject({ status: 'saved', id: a.id, merged: true });
+    expect(brain.listBrain({ topic: "stack" }).facts.map((f: any) => f.text)).toEqual(['Uses pnpm, never npm, in all repos.']);
+    // The other way round says more: a new fact.
+    const c = await brain.save(claude, { text: 'Uses yarn, never npm, in all repos.', topic: 'stack', source_kind: 'agent' });
+    expect(c.merged).toBeFalsy();
+  });
+});
+
 describe('required cases', () => {
   it('save_many: facts in one batch are never conflicts with each other, and both stay live', async () => {
     const rs = await brain.saveMany(codex, [

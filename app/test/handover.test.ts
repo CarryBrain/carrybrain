@@ -12,7 +12,7 @@ import { createApp } from '../src/server.js';
 import type { Config } from '../src/config.js';
 import { HANDOVER_MIN, HANDOVER_RECENT_DAYS, type AgentRow, type Brain } from '../src/brain.js';
 // @ts-expect-error plain JS module from the web UI
-import { groupBySection, handoverLine, progress, reviewTitle, splitFacts } from '../web/handover.js';
+import { alsoWaiting, groupBySection, handoverLine, progress, reviewTitle, splitFacts } from '../web/handover.js';
 // @ts-expect-error plain JS module from the web UI
 import { mostlyFrom, sideCount } from '../web/profile.js';
 
@@ -190,5 +190,16 @@ describe('web helpers', () => {
     expect(mostlyFrom([by(1, 'Grok Bot'), by(2, 'Codex'), by(null, 'You')])).toBeNull();
     expect(mostlyFrom([by(1, 'Grok Bot')])).toBeNull();
     expect([sideCount(0, 0), sideCount(3, 0), sideCount(0, 2), sideCount(3, 2)]).toEqual(['0', '3', '2 waiting', '3 · 2 waiting']);
+  });
+});
+
+describe('alsoWaiting (the review links its waiting skills and routines to Needs a look)', () => {
+  const skill = (agent: number) => ({ kind: 'skill', skill: { source: { agent_id: agent } } });
+  const routine = (agent: number) => ({ kind: 'routine', routine: { source: { agent_id: agent } } });
+  it("counts only this agent's, and picks the chip to open", () => {
+    expect(alsoWaiting([skill(1), skill(2), { kind: 'save', fact: {} }], 1)).toEqual({ total: 1, text: '1 skill', group: 'skills' });
+    expect(alsoWaiting([skill(1), routine(1), routine(1)], 1)).toEqual({ total: 3, text: '1 skill and 2 routines', group: 'all' });
+    expect(alsoWaiting([routine(1)], 1).group).toBe('routines');
+    expect(alsoWaiting(undefined, 1).total).toBe(0);
   });
 });

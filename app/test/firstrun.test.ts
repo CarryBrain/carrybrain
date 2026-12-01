@@ -2,7 +2,7 @@
 // and when the first run shows instead of the normal Brain page.
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module from the web UI
-import { SETUP_OPEN_MS, TRY_PROMPT, isEmpty, setupState, showFirstRun, splitAgentName } from '../web/firstrun.js';
+import { TRY_PROMPT, isEmpty, setupState, showFirstRun, splitAgentName } from '../web/firstrun.js';
 
 const agent = (id: number, extra: Record<string, unknown> = {}) => ({
   id, name: `Agent ${id}`, kind: 'codex', created_at: `2026-11-30T10:0${id}:00.000Z`, revoked_at: null,
@@ -49,17 +49,9 @@ describe('setupState', () => {
 });
 
 describe('showFirstRun', () => {
-  const now = Date.parse('2026-11-30T12:00:00.000Z');
-  it('always for an empty brain', () => {
-    expect(showFirstRun({ empty: true, stored: null, now })).toBe(true);
-    expect(showFirstRun({ empty: true, stored: { state: 'done', at: now }, now })).toBe(true);
-  });
-  it('for a brain with facts, only while a setup started here is open, and for at most a day', () => {
-    expect(showFirstRun({ empty: false, stored: null, now })).toBe(false);
-    expect(showFirstRun({ empty: false, stored: { state: 'done', at: now }, now })).toBe(false);
-    expect(showFirstRun({ empty: false, stored: { state: 'active', at: now - 60_000 }, now })).toBe(true);
-    expect(showFirstRun({ empty: false, stored: { state: 'active', at: now - SETUP_OPEN_MS - 1 }, now })).toBe(false);
-    expect(showFirstRun({ empty: false, stored: { state: 'active' }, now })).toBe(false);
+  it('only for an empty brain: once an agent saved something, the Brain page shows', () => {
+    expect(showFirstRun({ empty: true })).toBe(true);
+    expect(showFirstRun({ empty: false })).toBe(false);
   });
 });
 

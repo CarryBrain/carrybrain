@@ -1,5 +1,5 @@
-// The Brain page's Live card (spec 7.2, round-11 pick 1B): the latest reads and saves, each with the agent's logo,
-// asked for every few seconds while the tab is visible. A fact an agent just saved is marked "New" in the list.
+// The Brain page's Live line (spec 7.2, round-11 pick 1B; one line since the audit fixes): the latest reads and saves,
+// each with the agent's logo, asked for every few seconds while the tab is visible. A fact an agent just saved is marked "New" in the list.
 // The helpers at the top have no DOM, so test/live.test.ts runs them in Node.
 
 import { ago, h, mark, plural } from './ui.js';
@@ -59,21 +59,37 @@ export function newlySaved(events, afterId) {
   return (events ?? []).filter((e) => e.id > afterId && e.kind === 'save' && e.fact?.status === 'live').map((e) => e.fact.id);
 }
 
-/** Draws the card into slot (empty when nothing happened yet). */
+/** Whether the line is opened to show the lines before the newest one (kept across polls and repaints). */
+let liveOpen = false;
+
+/** One line of the card: the agent's mark, name, what it did and when. */
+function lineView(e, now, tag = 'li') {
+  const [what, extra] = liveText(e);
+  return h(tag, { class: 'live-row' },
+    mark(e.agent.kind, e.agent.name, 'xs'),
+    h('p', { class: 'live-line' },
+      h('span', { class: 'live-who' }, e.agent.name),
+      h('span', { class: 'live-what' }, ` ${what}`),
+      extra ? h('span', { class: 'live-meta' }, ` · ${extra}`) : null,
+      h('span', { class: 'live-meta' }, ` · ${ago(e.at, now)}`)));
+}
+
+/**
+ * Draws the Live line into slot (empty when nothing happened yet): one quiet line with the newest read or save, and
+ * "N more" that opens the few before it (audit fix: the card no longer pushes the brain down).
+ */
 export function paintLive(slot, events, now = new Date()) {
   const state = liveState(events, now.getTime());
   if (!state) { slot.replaceChildren(); return; }
-  const lines = liveLines(events);
-  slot.replaceChildren(h('section', { class: `live is-${state}`, 'aria-labelledby': 'live-title' },
-    h('h2', { class: 'live-title', id: 'live-title' }, h('span', { class: 'live-dot', 'aria-hidden': 'true' }), state === 'live' ? 'Live' : 'Recently'),
-    h('ul', { class: 'live-list' }, lines.map((e) => {
-      const [what, extra] = liveText(e);
-      return h('li', { class: 'live-row' },
-        mark(e.agent.kind, e.agent.name, 'sm'),
-        h('p', { class: 'live-line' },
-          h('span', { class: 'live-who' }, e.agent.name),
-          h('span', { class: 'live-what' }, ` ${what}`),
-          extra ? h('span', { class: 'live-meta' }, ` · ${extra}`) : null,
-          h('span', { class: 'live-meta' }, ` · ${ago(e.at, now)}`)));
-    }))));
+  const [newest, ...rest] = liveLines(events);
+  const more = rest.length ? h('button', {
+    type: 'button', class: 'link-btn live-more', 'aria-expanded': String(liveOpen), 'aria-controls': 'live-rest',
+    onclick: () => { liveOpen = !liveOpen; paintLive(slot, events, now); slot.querySelector('.live-more')?.focus(); },
+  }, liveOpen ? 'less' : `${rest.length} more`) : null;
+  slot.replaceChildren(h('section', { class: `live is-${state}`, 'aria-label': state === 'live' ? 'Live' : 'Recently' },
+    h('div', { class: 'live-head' },
+      h('span', { class: 'live-dot', title: state === 'live' ? 'Live' : 'Recently', 'aria-hidden': 'true' }),
+      lineView(newest, now, 'div'),
+      more),
+    liveOpen && rest.length ? h('ul', { class: 'live-list', id: 'live-rest' }, rest.map((e) => lineView(e, now))) : null));
 }

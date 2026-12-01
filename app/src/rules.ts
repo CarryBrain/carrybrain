@@ -37,6 +37,11 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
 const LABELLED_SECRET =
   /\b(password|passwd|pwd|passphrase|token|api[ _-]?key|secret|client[ _-]?secret|access[ _-]?key)\b\s*(=|:|\bis\b)\s*["'`]?([^\s"'`,;]+)/i;
 
+// "password for the Neon dashboard is hunter2-neon": a few words between the label and "is" / ":". The value must look
+// stronger here (6+ characters with a digit or symbol), so "the token limit for Claude is 200k" still goes through.
+const LABELLED_SECRET_GAP =
+  /\b(password|passwd|passphrase|api[ _-]?key|client[ _-]?secret|access[ _-]?key)\b((?:\s+(?!is\b)[\w.'’-]+){1,5}?)\s*(=|:|\bis\b)\s*["'`]?([^\s"'`,;]+)/gi;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function shannonEntropy(s: string): number {
@@ -79,6 +84,13 @@ export function detectSecret(text: string): string | null {
   const labelled = LABELLED_SECRET.exec(text);
   if (labelled && looksLikeSecretValue(labelled[3], labelled[2].toLowerCase())) {
     return `Looks like a ${labelled[1].toLowerCase()} with its value. Secrets are never saved.`;
+  }
+
+  for (const m of text.matchAll(LABELLED_SECRET_GAP)) {
+    const value = m[4].replace(/[.!?)]+$/, '');
+    if (value.length >= 6 && /[0-9]|[^\p{L}]/u.test(value) && !/^\d+[a-z%]*$/i.test(value)) {
+      return `Looks like a ${m[1].toLowerCase()} with its value. Secrets are never saved.`;
+    }
   }
 
   for (const m of text.matchAll(/\b(?:\d[ -]?){12,18}\d\b/g)) {
@@ -372,6 +384,47 @@ export function isConflict(aNorm: string, bNorm: string): boolean {
   const bn = numbers(bt);
   if (an.length > 1 || bn.length > 1) return false;
   return ![[at, an], [bt, bn]].some(([toks, idx]) => (idx as number[]).some((i) => isIdLike(toks as string[], i)));
+}
+
+// ---------- Restatements (rules judge): a new save that only says a live fact again ----------
+
+/** Little words that carry no meaning of their own here. */
+const FILLER = new Set('a an the in on at of for to with by from and or is are was be it its this that my our your his her their i we he she they into as s'.split(' '));
+/** Words that mean the same in a fact ("every repo" = "all repos"). */
+const SAME_WORD: Record<string, string> = { every: 'all', each: 'all', always: 'all' };
+const NEGATIONS = new Set(['never', 'not', 'no', 'dont', 'without']);
+
+/** A word as compared: lower case, simple plural/3rd-person "s" dropped, synonyms folded. */
+function stem(w: string): string {
+  const t = SAME_WORD[w] ?? w;
+  return t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t;
+}
+
+function contentWords(text: string): string[] {
+  return tokens(normalize(text)).filter((t) => !FILLER.has(t)).map(stem);
+}
+
+/**
+ * True when `next` says nothing `prev` doesn't already say, in other words: every content word of next is in prev
+ * ("Sam uses pnpm in every repo." vs "Uses pnpm, never npm, in all repos."). The one word allowed to be extra is a
+ * name at the very start when prev starts with the word after it ("Sam uses…" vs "Uses…"). Never when next names something prev negates
+ * ("Uses npm in all repos" vs "… never npm …"), nor for a text of fewer than three content words, nor with a number
+ * prev doesn't have. The rules judge merges such a save as a source; anything longer or different stays a new fact.
+ */
+export function isRestatement(next: string, prev: string): boolean {
+  const raw = next.trim().split(/\s+/)[0] ?? '';
+  const first = contentWords(raw)[0];
+  let a = contentWords(next);
+  const b = contentWords(prev);
+  const bs = new Set(b);
+  // A leading name ("Sam uses…") where prev has no subject at all ("Uses…"): it says whom the fact is about, nothing
+  // more. Only then: "Postgres runs on Neon" is not "Redis runs on Neon".
+  if (a.length > 1 && a[0] === first && !bs.has(a[0]) && a[1] === b[0] && /^\p{Lu}\p{Ll}+(?:['’]s)?$/u.test(raw)) a = a.slice(1);
+  if (new Set(a).size < 3 || a.some((w) => !bs.has(w))) return false;
+  // Words prev negates ("never npm", "not on Fridays"): next must not name them.
+  const negated = new Set(b.filter((_w, i) => i > 0 && NEGATIONS.has(b[i - 1])));
+  const aNeg = new Set(a.filter((_w, i) => i > 0 && NEGATIONS.has(a[i - 1])));
+  return a.every((w) => !negated.has(w) || aNeg.has(w));
 }
 
 // ---------- Topic ----------

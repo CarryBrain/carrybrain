@@ -1,10 +1,12 @@
 // A new agent's first-day handover (spec 7.4, round 13, picks A + B): one slim banner on the Brain page instead of
-// thirty loud rows ("Grok Bot handed over 30 things it already knew · Review all · Looks good"), and the review at
-// #/review-new: every fact under its section, Keep / Edit / Remove each, Split one that bundles several.
+// thirty loud rows ("Grok Bot handed over 30 things it already knew · Review · Keep all"), and the review at
+// #/review-new: every fact under its section, Keep / Edit / Remove each, Split one that bundles several. The facts
+// are live already, so the words are Keep / Remove (audit fix); its skills and routines that wait are in Needs a look.
 // The helpers at the top have no DOM, so test/handover.test.ts runs them in Node.
 
 import { api } from './api.js';
 import { SECTIONS, sectionFor } from './profile.js';
+import { openReviewFilter } from './review.js';
 import { ago, h, icon, loading, mark, plural, toast, topicLabel } from './ui.js';
 
 // ---------------------------------------------------------------- helpers (no DOM)
@@ -55,6 +57,17 @@ export function groupBySection(facts) {
   return SECTIONS.map((s) => ({ key: s.key, title: s.title, facts: by.get(s.key) })).filter((g) => g.facts.length);
 }
 
+/**
+ * The handover's skills and routines that wait in Needs a look (from /api/review items), for one line on the review:
+ * { total, text: '1 skill and 2 routines', group: the Needs a look chip to open ('skills', 'routines' or 'all') }.
+ */
+export function alsoWaiting(items, agentId) {
+  const skills = (items ?? []).filter((it) => it.kind === 'skill' && it.skill?.source?.agent_id === agentId).length;
+  const routines = (items ?? []).filter((it) => it.kind === 'routine' && it.routine?.source?.agent_id === agentId).length;
+  const text = [skills ? plural(skills, 'skill') : null, routines ? plural(routines, 'routine') : null].filter(Boolean).join(' and ');
+  return { total: skills + routines, text, group: skills && routines ? 'all' : skills ? 'skills' : 'routines' };
+}
+
 /** Review progress: how many rows have an answer, and how many still wait. */
 export function progress(rows) {
   const done = rows.filter((r) => r.state).length;
@@ -63,7 +76,7 @@ export function progress(rows) {
 
 // ---------------------------------------------------------------- the Brain page's banner (pick A)
 
-/** One slim banner, or nothing. onSeen: after "Looks good" (the page reloads without dots). */
+/** One slim banner, or nothing. onSeen: after "Keep all" (the page reloads without dots). */
 export function paintHandover(slot, ho, onSeen) {
   if (!ho) { slot.replaceChildren(); return; }
   const seen = h('button', {
@@ -72,16 +85,16 @@ export function paintHandover(slot, ho, onSeen) {
       seen.disabled = true;
       try {
         await api.handoverSeen(ho.agent.id, ho.at);
-        toast(`Marked as seen. ${ho.agent.name}’s facts stay in your brain.`);
+        toast(`Kept all. ${ho.agent.name}’s facts stay in your brain.`);
         onSeen?.();
       } catch (e) { toast(e.message, { error: true }); seen.disabled = false; }
     },
-  }, 'Looks good');
+  }, 'Keep all');
   slot.replaceChildren(h('section', { class: 'handover', 'aria-label': `New from ${ho.agent.name}` },
     mark(ho.agent.kind, ho.agent.name, 'sm'),
     h('p', { class: 'handover-text' }, handoverLine(ho), h('span', { class: 'handover-when' }, ` · ${ago(ho.at)}`)),
     h('div', { class: 'handover-actions' },
-      h('a', { class: 'btn btn-orange btn-sm', href: '#/review-new' }, 'Review all'),
+      h('a', { class: 'btn btn-orange btn-sm', href: '#/review-new' }, 'Review'),
       seen)));
 }
 
@@ -89,7 +102,7 @@ export function paintHandover(slot, ho, onSeen) {
 
 export async function renderReviewNew(main) {
   main.replaceChildren(h('div', { class: 'page' }, loading('Loading what your agent handed over…')));
-  const { handover: ho } = await api.handover();
+  const [{ handover: ho }, review] = await Promise.all([api.handover(), api.review().catch(() => ({ items: [] }))]);
   if (!ho) {
     main.replaceChildren(h('div', { class: 'page page-narrow' }, h('div', { class: 'list-empty' },
       h('p', { class: 'list-empty-title' }, 'Nothing new to review.'),
@@ -104,7 +117,11 @@ export async function renderReviewNew(main) {
   const count = h('p', { class: 'ho-count', 'aria-live': 'polite' });
   const groups = h('div', { class: 'ho-groups' });
   const keepRest = h('button', { type: 'button', class: 'btn btn-orange', onclick: () => finish(true) });
-  const done = h('button', { type: 'button', class: 'btn btn-outline', onclick: () => finish(false) }, 'Done');
+  const done = h('button', { type: 'button', class: 'btn btn-outline', onclick: () => finish(false) }, 'Finish later');
+  // The skills and routines it listed that wait for the OK are not facts: one line sends to Needs a look, filtered.
+  const waiting = alsoWaiting(review.items, ho.agent.id);
+  const also = waiting.total ? h('p', { class: 'ho-also' }, `${ho.agent.name} also listed ${waiting.text} that ${waiting.total === 1 ? 'waits' : 'wait'} for your OK. `,
+    h('a', { href: '#/brain', onclick: () => openReviewFilter(waiting.group) }, 'Review in Needs a look')) : null;
 
   async function finish(keepOthers) {
     const p = progress(rows);
@@ -124,6 +141,7 @@ export async function renderReviewNew(main) {
     count.textContent = `${p.done} of ${p.total} reviewed`;
     keepRest.textContent = `Keep the other ${p.left}`;
     keepRest.hidden = !p.left;
+    done.textContent = p.left ? 'Finish later' : 'Done';
     done.className = `btn ${p.left ? 'btn-outline' : 'btn-orange'}`;
     groups.replaceChildren(...groupBySection(rows.map((r) => r.f)).map((g) => h('section', { class: 'ho-group', 'aria-labelledby': `ho-${g.key}` },
       h('h2', { class: 'ho-group-title', id: `ho-${g.key}` }, g.title),
@@ -210,6 +228,7 @@ export async function renderReviewNew(main) {
   main.replaceChildren(h('div', { class: 'page ho-page' },
     h('div', { class: 'ho-head' }, mark(ho.agent.kind, ho.agent.name, 'md'), title),
     h('div', { class: 'ho-progress' }, h('span', { class: 'ho-track', 'aria-hidden': 'true' }, fill), count),
+    also,
     groups,
     h('div', { class: 'ho-foot' }, keepRest, done)));
   paint();

@@ -2,6 +2,16 @@
 
 import { api } from './api.js';
 
+// replaceChildren / append / prepend print null and false as text ("null"). The views pass optional parts as
+// `cond ? h(...) : null` (h() skips them), so these skip them too, app-wide.
+for (const proto of [typeof Element !== 'undefined' && Element.prototype, typeof DocumentFragment !== 'undefined' && DocumentFragment.prototype]) {
+  if (!proto) continue;
+  for (const name of ['replaceChildren', 'append', 'prepend']) {
+    const native = proto[name];
+    proto[name] = function (...nodes) { return native.apply(this, nodes.filter((n) => n !== null && n !== undefined && n !== false)); };
+  }
+}
+
 /** h('div', { class: 'x', onclick }, child, 'text', [more]) */
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -101,7 +111,12 @@ export function mark(kind, name = '', size = 'sm') {
 
 // ---------------------------------------------------------------- text
 
-export const topicLabel = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+/** A topic as shown: "stack" -> "Stack", "project:orbit" -> "Orbit" (the stored topic keeps its prefix). */
+export const topicLabel = (t) => {
+  if (!t) return t;
+  const s = String(t).replace(/^project\s*:\s*(?=\S)/i, '');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

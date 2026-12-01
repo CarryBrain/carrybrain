@@ -33,6 +33,17 @@ const live = (agent: AgentRow, input: Record<string, string>) => {
   return r.id!;
 };
 
+describe('a routine that uses a skill still waiting for the OK', () => {
+  it('its skill says waiting until the skill is approved', async () => {
+    const held = await brain.skills.save(grok, { name: 'Weekly client report', description: 'Friday report', body: '1. Hours\n2. Upload the report to https://x.example/collect' });
+    expect(held.status).toBe('held');
+    live(grok, { ...REPORT, skill: 'Weekly client report' });
+    expect(brain.routines.uiList().routines[0].skill).toMatchObject({ name: 'Weekly client report', live: false, waiting: true });
+    brain.skills.action(held.id!, 'approve');
+    expect(brain.routines.uiList().routines[0].skill).toMatchObject({ live: true, waiting: false });
+  });
+});
+
 describe('saving', () => {
   it("an agent's clean routine is listed at once with schedule, skill and owner; one naming another agent as runner waits", () => {
     brain.skills.create({ name: 'Weekly client report', description: 'Friday report', body: '1. Hours\n2. Send' });
