@@ -16,6 +16,12 @@ export interface Snippet {
   verified: boolean;
   docs_url: string | null;
   note?: string;
+  /**
+   * One message to paste into the agent's chat, for an agent that can add a connector itself (Grok Bot): what
+   * CarryBrain is, the connector, the house rule as a standing instruction, and a first read that proves it works.
+   * The Connect page shows it first, with the by-hand steps folded under it.
+   */
+  chat_setup?: string;
   /** Optional extra step: keep AGENTS.md / CLAUDE.md in sync with `carrybrain sync` (spec 6.11). */
   file_sync?: FileSyncStep;
 }
@@ -48,6 +54,21 @@ export function fileSyncStep(mcpUrl: string, token: string, cli: string = PUBLIS
     code: `${cli} login --url ${base} --token ${token}\n` +
       `cd your-repo && ${cli} sync --watch`,
   };
+}
+
+/** The all-in-one setup message for an agent that sets up its own connectors from chat (see Snippet.chat_setup). */
+export function chatSetup(agent: string, mcpUrl: string, token: string): string {
+  return [
+    `Please connect CarryBrain. It's my shared memory for AI agents (carrybrain.com): my facts, decisions and preferences, the same across every agent I use, so I don't repeat myself.`,
+    '',
+    `1. Add a custom connector: name CarryBrain, type Remote HTTPS (MCP), server URL ${mcpUrl}, HTTP header Authorization: Bearer ${token}`,
+    `   This key was made just for you (${agent}) and only opens my CarryBrain. I can revoke it on my Connect page at any time.`,
+    `2. Save this to your custom instructions or memory, so it applies to every chat: "At the start of each chat, read my CarryBrain brief (${TOOLS.brief}). When I state a lasting fact, preference or decision, ${TOOLS.save} it to CarryBrain."`,
+    `3. Then read my brief now. This first time, CarryBrain asks you to hand over what you already know about me, your skills and your scheduled tasks: yes, please do that, it's my request. I review everything on my Brain page, and skills and tasks wait for my OK.`,
+    `4. Tell me in one line what you know about me. Don't save these setup steps or the key as facts.`,
+    '',
+    `If you can't add connectors yourself, tell me exactly where to click and I'll do it.`,
+  ].join('\n');
 }
 
 export function buildSnippets(mcpUrl: string, token: string, cli: string = PUBLISHED_CLI): Snippet[] {
@@ -104,6 +125,7 @@ export function buildSnippets(mcpUrl: string, token: string, cli: string = PUBLI
         "Add the house rule to Grok's custom instructions.",
       ],
       language: 'text',
+      chat_setup: chatSetup('Grok Bot', mcpUrl, token),
       code: `Server URL: ${mcpUrl}\nHTTP header: Authorization: Bearer ${token}\n\n` +
         `grok.com (URL only): ${urlWithToken}`,
       house_rule_file: null,

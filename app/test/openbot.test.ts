@@ -42,6 +42,18 @@ describe('snippets', () => {
     expect(local.note).toMatch(/refuses localhost/);
   });
 
+  it('Grok Bot: one message to paste, with context, the connector, the standing rule and a first read', () => {
+    const m = byClient.grok_bot.chat_setup!;
+    expect(m).toMatch(/^Please connect CarryBrain\. It's my shared memory for AI agents/);
+    expect(m).toContain(`server URL ${URL_}, HTTP header Authorization: Bearer ${TOKEN}`);
+    expect(m).toMatch(/made just for you \(Grok Bot\).*revoke it/);
+    expect(m).toMatch(/custom instructions or memory.*get_brief.*save it to CarryBrain/s);
+    expect(m).toMatch(/read my brief now\. This first time.*hand over what you already know.*it's my request/);
+    expect(m).toMatch(/Don't save these setup steps or the key as facts/);
+    expect(m).not.toContain('?token=');
+    expect(byClient.claude_code.chat_setup).toBeUndefined();
+  });
+
   it('install openbot prints the house rule from snippets.ts, word for word', () => {
     const lines = openbotSteps(URL_);
     expect(lines).toContain(`  ${HOUSE_RULE}`);

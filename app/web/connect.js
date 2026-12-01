@@ -411,6 +411,37 @@ function renderFlow(main, preKind) {
     const isLocal = /\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(r.mcp_url);
     const copy = copyBtn;
     const showRule = s.house_rule_file || !s.code.includes(r.house_rule);
+    if (s.chat_setup) {
+      // One paste: the agent adds the connector, saves the house rule and reads the brief (which shows here as connected).
+      return h('div', { class: 'snippet' },
+        h('p', { class: 'conn-step' }, `Paste this into a new ${s.title} chat`),
+        h('p', { class: 'muted' }, `${s.title} adds the connector, keeps the rule for every chat, and reads your brain once to check it works.`),
+        h('div', { class: 'code code-text' },
+          h('div', { class: 'code-head' },
+            h('span', {}, 'Message'),
+            h('button', { type: 'button', class: 'btn btn-copy copy-main', onclick: copy(s.chat_setup, 'Copy') }, 'Copy')),
+          h('pre', { tabindex: '0', 'aria-label': `Setup message for ${s.title}` }, h('code', {}, s.chat_setup))),
+        h('p', { class: 'once' }, icon('pin', 14), "You'll only see this once. It holds this agent's own key, so keep it private."),
+        h('details', { class: 'file-sync' },
+          h('summary', {}, 'Set it up by hand instead'),
+          s.steps.length ? h('ol', { class: 'snippet-steps' }, s.steps.map((t) => h('li', {}, t))) : null,
+          h('div', { class: `code code-${s.language}` },
+            h('div', { class: 'code-head' },
+              h('span', {}, CODE_LABEL[s.language] ?? 'Setup'),
+              h('button', { type: 'button', class: 'btn btn-copy', onclick: copy(s.code, 'Copy') }, 'Copy')),
+            h('pre', { tabindex: '0', 'aria-label': `Setup for ${s.title}` }, h('code', {}, s.code))),
+          showRule ? h('div', { class: 'rule' },
+            h('p', { class: 'rule-label' }, 'House rule, for its instructions'),
+            h('div', { class: 'code code-text' },
+              h('div', { class: 'code-head' },
+                h('span', {}, 'Instructions'),
+                h('button', { type: 'button', class: 'btn btn-copy', onclick: copy(r.house_rule, 'Copy') }, 'Copy')),
+              h('pre', { tabindex: '0', 'aria-label': 'House rule' }, h('code', {}, r.house_rule)))) : null),
+        s.client === 'grok_bot' && isLocal ? h('div', { class: 'warn', role: 'note' },
+          h('p', { class: 'warn-title' }, `${s.title} needs a public address`),
+          h('p', {}, `${s.title} runs in the cloud, so it can't reach ${r.mcp_url}. Use the hosted version, or run scripts/tunnel.sh, which gives CarryBrain a public https address.`)) : null,
+        s.docs_url ? h('p', { class: 'fineprint' }, h('a', { href: s.docs_url, target: '_blank', rel: 'noopener' }, `${s.title} setup docs`)) : null);
+    }
     return h('div', { class: 'snippet' },
       s.steps.length ? h('ol', { class: 'snippet-steps' }, s.steps.map((t) => h('li', {}, t))) : null,
       h('div', { class: `code code-${s.language}` },
