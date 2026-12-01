@@ -112,7 +112,7 @@ export const api = {
   deleteAccount: (body) => request('POST', '/account/delete', body),
 
   /** A topic page (offset: "Load more"), Everything (each topic's first facts), or q: search results only. */
-  brain: ({ topic, q, offset } = {}) => request('GET', `/brain${qs({ topic, q, offset: offset || undefined })}`),
+  brain: ({ topic, q, offset, kind, limit, lean } = {}) => request('GET', `/brain${qs({ topic, q, offset: offset || undefined, kind, limit, lean: lean ? 1 : undefined })}`),
   fact: (id) => request('GET', `/facts/${id}`),
   editFact: (id, patch) => request('PATCH', `/facts/${id}`, patch),
   restore: (id) => request('POST', `/facts/${id}/restore`),
@@ -130,6 +130,13 @@ export const api = {
   setFocus: (text) => request('PUT', '/focus', { text }),
   clearFocus: () => request('DELETE', '/focus'),
   focusAction: (id, action) => request('POST', `/focus/${id}`, { action }),
+  // The portrait (spec 7.8): write or clear it; approve or dismiss an agent's change that waits.
+  setPortrait: (text) => request('PUT', '/portrait', { text }),
+  clearPortrait: () => request('DELETE', '/portrait'),
+  portraitAction: (id, action) => request('POST', `/portrait/${id}`, { action }),
+  /** Round 16: the Brain page's document (the brief as agents read it, with its size) and its map. */
+  brainDocument: () => request('GET', '/brain/document'),
+  brainMap: () => request('GET', '/brain/map'),
 
   review: () => request('GET', '/review'),
   decide: (id, action, opts = {}) => request('POST', `/review/${id}`, { action, ...opts }),

@@ -136,7 +136,7 @@ async function render() {
   const view = section === 'skills' ? renderSkills : section === 'routines' ? renderRoutines : section === 'review-new' ? renderReviewNew
     : { brain: renderBrain, connect: renderConnect, more: renderMore }[tab];
   const done = await runView({
-    token, host: main, root: h('div', { class: 'view-root' }), view, ctx: { rest, session, account },
+    token, host: main, root: h('div', { class: 'view-root' }), view, ctx: { rest, screen, session, account },
     onError: (e, root) => {
       if (e.status === 401 || e.code === 'email_unverified') return;
       root.replaceChildren(h('div', { class: 'page' }, errorBox(e.message, render)));

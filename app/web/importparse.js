@@ -29,10 +29,11 @@ const squash = (s) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
 // A CarryBrain Markdown export (Brain.exportMarkdown) read back: the "— Claude Code, 2026-11-28" after each line is
 // where it came from, not part of the fact; "Decision: … Why: …" and "Lesson (repo): …" are a decision or a lesson
-// (spec 6.23); "## Current focus" is the focus, not a fact.
+// (spec 6.23); "## Current focus" is the focus and "## Portrait" the portrait (spec 7.8), not facts.
 const ATTRIBUTION = /\s+—\s+[^—]{1,80},\s+\d{4}-\d{2}-\d{2}(?:,\s+said by \d+ sources)?$/;
 const KIND_LINE = /^(decision|lesson)(?:\s+\(([^)]{1,80})\))?\s*:\s+(\S.*)$/i;
 const FOCUS_TOPIC = 'current focus';
+const PORTRAIT_TOPIC = 'portrait';
 
 /** { text, kind?, why?, project? } from one line. */
 export function readKind(line) {
@@ -144,6 +145,7 @@ export function parseMarkdown(text, { paste = false, defaultTopic = 'general' } 
     } else stack.length = 0;
     let t = e.topic;
     if (t === FOCUS_TOPIC && !e.bullet) { if (text) out.push({ text, topic: t, focus: true }); continue; }
+    if (t === PORTRAIT_TOPIC && !e.bullet) { if (text) out.push({ text, topic: t, portrait: true }); continue; }
     if (t === 'carrybrain export' && /^Exported \d{4}-\d{2}-\d{2}T/.test(text)) continue; // the export's own header line
     const kind = readKind(text);
     text = kind.text;
@@ -160,10 +162,14 @@ export function parseMarkdown(text, { paste = false, defaultTopic = 'general' } 
   return out.filter((x) => (seen.has(squash(x.text)) ? false : (seen.add(squash(x.text)), true)));
 }
 
-/** Splits parseMarkdown's output into the facts and the "Current focus" (the first one; no focus key without one). */
+/**
+ * Splits parseMarkdown's output into the facts, the "Current focus" and the portrait (the first of each; no key
+ * without one). A portrait written over several lines of its section is read back as one paragraph.
+ */
 export function splitFocus(items) {
   const focus = items.find((i) => i.focus)?.text;
-  return { items: items.filter((i) => !i.focus), ...(focus ? { focus } : {}) };
+  const portrait = items.filter((i) => i.portrait).map((i) => i.text).join(' ').trim();
+  return { items: items.filter((i) => !i.focus && !i.portrait), ...(focus ? { focus } : {}), ...(portrait ? { portrait } : {}) };
 }
 
 /** A pasted answer: one fact per line, `topic: fact`. */

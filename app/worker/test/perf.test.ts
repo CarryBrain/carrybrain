@@ -107,6 +107,28 @@ describe('rows-read budgets on a 10k-fact brain', () => {
     expect(q.read).toBeLessThan(1000);
   });
 
+  it('the round-16 Brain page: its frame (lean), document and map read about a brief, never the brain', async () => {
+    const lean = await measure((b) => b.listBrain({ lean: true }));
+    note('listBrain_lean', lean);
+    expect(lean.read).toBeLessThan(400);
+    expect(lean.value.facts).toEqual([]);
+    const doc = await measure((b) => b.briefDocument());
+    note('briefDocument', doc);
+    expect(doc.read).toBeLessThan(1500);
+    expect(doc.value.tokens).toBeLessThanOrEqual(BRIEF_TOKEN_BUDGET + 50);
+    expect(doc.value.not_in_brief.length).toBeGreaterThan(0);
+    const map = await measure((b) => b.brainMap());
+    note('brainMap', map);
+    expect(map.read).toBeLessThan(1000);
+    expect(map.value.areas.filter((a) => !a.kind).length).toBeLessThanOrEqual(12);
+    // A topic page by importance reads a page, not the topic.
+    const page = await measure((b) => b.listBrain({ topic: 'stack', limit: 8 }));
+    expect(page.value.facts.length).toBe(8);
+    note('listBrain_topic_8', page);
+    // Measured: lean 287, document 885, map 653, an 8-fact page 323 (the page's frame is most of it).
+    expect(page.read).toBeLessThan(450);
+  });
+
   it('listAgents', async () => {
     const m = await measure((b) => b.listAgents());
     note('listAgents', m);

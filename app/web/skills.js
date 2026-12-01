@@ -13,7 +13,7 @@ export async function renderSkills(main, { rest }) {
   const sel = rest[0] === 'new' ? 'new' : rest[0] ? Number(rest[0]) : null;
   main.replaceChildren(h('div', { class: 'page' }, loading('Loading skills…')));
   const [brain, list, detail] = await Promise.all([
-    api.brain({}), api.skills(), typeof sel === 'number' && sel > 0 ? api.skill(sel).catch((e) => ({ error: e })) : null,
+    api.brain({ lean: true }), api.skills(), typeof sel === 'number' && sel > 0 ? api.skill(sel).catch((e) => ({ error: e })) : null,
   ]);
   setNeedsALook(brain.needs_a_look);
 

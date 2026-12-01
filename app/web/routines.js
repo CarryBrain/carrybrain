@@ -10,7 +10,7 @@ import { ago, h, icon, loading, mark, toast } from './ui.js';
 
 export async function renderRoutines(main) {
   main.replaceChildren(h('div', { class: 'page' }, loading('Loading routines…')));
-  const [brain, data, agentsRes] = await Promise.all([api.brain({}), api.routines(), api.agents()]);
+  const [brain, data, agentsRes] = await Promise.all([api.brain({ lean: true }), api.routines(), api.agents()]);
   setNeedsALook(brain.needs_a_look);
   const agents = agentsRes.agents.filter((a) => !a.revoked_at);
 

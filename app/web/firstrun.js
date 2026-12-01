@@ -207,4 +207,4 @@ export function renderFirstRun(main, { agentsRes, data, onNeeds, onDone }) {
 
 /** Nothing in the brain at all: no facts, nothing to review, no handoff, skills or routines. */
 export const isEmpty = (data, handoffs = { active: [] }) =>
-  data.total === 0 && !data.needs_a_look && !(handoffs.active ?? []).length && !data.skills_count && !data.routines_count;
+  data.total === 0 && !data.portrait && !data.needs_a_look && !(handoffs.active ?? []).length && !data.skills_count && !data.routines_count;

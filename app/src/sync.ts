@@ -40,6 +40,8 @@ const FACT_LINE = /^\s*[-*+]\s+\[#(\d+)\]\s+(.*?)(?:\s+\(pinned\))?\s*$/;
 export interface SyncFact { id: number; text: string; topic: string; pinned: boolean; kind?: 'fact' | 'decision' | 'lesson'; why?: string; project?: string }
 /** The current focus (spec 6.23), at the top of the block. line: "set by you 28 Nov", or "set 12 Nov, may be out of date". */
 export interface SyncFocus { text: string; line: string; stale?: boolean }
+/** The portrait (spec 7.8): a short paragraph about the user, first in the block. */
+export interface SyncPortrait { text: string }
 export interface SyncHandoff { id: number; project: string; text: string; from_agent: string; created_at: string }
 export interface SyncSkill { id?: number; name: string; slug: string; description: string; body: string; version?: number; updated_at?: string; hash?: string }
 export interface BriefPayload {
@@ -49,10 +51,12 @@ export interface BriefPayload {
   /** Live skills (phase 3b). Absent from an older server: then skill files are left alone. */
   skills?: SyncSkill[];
   focus?: SyncFocus | null;
+  /** Absent from an older server: no portrait line. */
+  portrait?: SyncPortrait | null;
   /** "Lessons for this project (carrybrain)" when the server found lessons for the repo's project, else "Lessons". */
   lessons_title?: string;
 }
-type BodyParts = Pick<BriefPayload, 'facts' | 'omitted' | 'handoff' | 'skills' | 'focus' | 'lessons_title'>;
+type BodyParts = Pick<BriefPayload, 'facts' | 'omitted' | 'handoff' | 'skills' | 'focus' | 'portrait' | 'lessons_title'>;
 
 /** Where sync writes skills, relative to the repo root, and its list of the files it wrote. */
 export const SKILLS_DIR = '.claude/skills';
@@ -69,17 +73,18 @@ export function headerLine(at: Date): string {
 }
 
 /**
- * The block's content under the header line, in the brief's order (spec 6.23): the current focus, lessons, decisions,
+ * The block's content under the header line, in the brief's order (spec 6.23, 7.8): the portrait, the current focus, lessons, decisions,
  * the open handoff, then facts grouped by topic in the order the server sent them, then skills.
  */
 export function renderBody(p: BodyParts): string {
   // Quoted like the handoff, so --pull never reads the focus as a typed fact.
   const focus = p.focus ? `${HANDOFF_PREFIX}**Current focus:** ${fileLine(p.focus.text)} (${fileLine(p.focus.line)})` : '';
+  const portrait = p.portrait?.text ? `${HANDOFF_PREFIX}**Who the user is:** ${fileLine(p.portrait.text)}` : '';
   const kinds = renderKinds(p);
   const plain = { ...p, facts: p.facts.filter((f) => !isKind(f)) };
-  const facts = plain.facts.length || !(focus || kinds) ? renderFacts(plain) : moreLine(p.omitted);
+  const facts = plain.facts.length || !(focus || kinds || portrait) ? renderFacts(plain) : moreLine(p.omitted);
   const skills = p.skills?.length ? `\n\n${renderSkillList(p.skills)}` : '';
-  return [focus, kinds, p.handoff ? renderHandoff(p.handoff) : '', facts].filter(Boolean).join('\n\n') + skills;
+  return [portrait, focus, kinds, p.handoff ? renderHandoff(p.handoff) : '', facts].filter(Boolean).join('\n\n') + skills;
 }
 
 const moreLine = (n: number) => (n ? `(${n} more ${n === 1 ? 'fact is' : 'facts are'} in CarryBrain.)` : '');

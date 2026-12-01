@@ -440,6 +440,36 @@ CREATE TRIGGER focus_version_au AFTER UPDATE ON focus BEGIN
 END;
 `,
   },
+  {
+    // The portrait (spec 7.8, round 16): a short paragraph about the user, at the top of every brief. Modelled on the
+    // focus: one row per change, at most one 'live'; 'held' waits for the owner (an agent changing a portrait the user
+    // or another agent wrote, or one that reads like a planted instruction). Additive: one small table, its index and
+    // version triggers, and one partial index so a topic page pages by importance (pinned, most used, newest) on a big
+    // brain without sorting the whole topic.
+    name: '008_portrait.sql',
+    sql: `
+CREATE TABLE portrait (
+  id              INTEGER PRIMARY KEY,
+  text            TEXT NOT NULL,
+  action          TEXT NOT NULL DEFAULT 'set' CHECK (action IN ('set','clear')),
+  status          TEXT NOT NULL CHECK (status IN ('live','held','replaced','cleared','dismissed')),
+  set_by_agent_id INTEGER REFERENCES agents(id),   -- NULL means the user
+  replaces_id     INTEGER REFERENCES portrait(id), -- the portrait this one replaces (or, for action 'clear', clears)
+  flag_reason     TEXT,
+  created_at      TEXT NOT NULL,
+  decided_at      TEXT,
+  decided_by      TEXT                             -- 'user', 'agent:<id>'
+);
+CREATE INDEX portrait_status ON portrait(status);
+CREATE TRIGGER portrait_version_ai AFTER INSERT ON portrait BEGIN
+  UPDATE brain_state SET version = MAX(version + 1, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = 1;
+END;
+CREATE TRIGGER portrait_version_au AFTER UPDATE ON portrait BEGIN
+  UPDATE brain_state SET version = MAX(version + 1, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = 1;
+END;
+CREATE INDEX facts_topic_rank ON facts(topic, pinned DESC, use_count DESC, created_at DESC, id DESC) WHERE status = 'live' AND action = 'save';
+`,
+  },
 ];
 
 /**

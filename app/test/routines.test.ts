@@ -232,7 +232,7 @@ describe('migration 003 on an existing brain', () => {
     expect(tables(db)).toEqual(expect.arrayContaining(['skills', 'routines', 'facts', 'handoffs']));
     expect(db.prepare('SELECT COUNT(*) FROM facts').pluck().get()).toBe(1);
     expect(db.prepare('SELECT COUNT(*) FROM handoffs').pluck().get()).toBe(1);
-    expect(db.prepare(`SELECT name FROM schema_migrations ORDER BY name`).pluck().all()).toEqual(['001_init.sql', '002_handoff_freshness.sql', '003_skills_routines.sql', '004_rows_and_limits.sql', '005_hooks_and_drafts.sql', '006_agent_mint.sql', '007_decisions_lessons_focus.sql']);
+    expect(db.prepare(`SELECT name FROM schema_migrations ORDER BY name`).pluck().all()).toEqual(['001_init.sql', '002_handoff_freshness.sql', '003_skills_routines.sql', '004_rows_and_limits.sql', '005_hooks_and_drafts.sql', '006_agent_mint.sql', '007_decisions_lessons_focus.sql', '008_portrait.sql']);
 
     const b = new Brain(db, 'me');
     b.clock = () => new Date('2026-11-29T10:00:00Z');

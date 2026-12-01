@@ -67,7 +67,7 @@ export function buildMcpServer(brain: Brain, agent: AgentRow): McpServer {
 
   server.registerTool(TOOLS.brief, {
     title: 'Read the brief',
-    description: 'Read the user\'s shared memory. Call once at the start of every session. Opens with any handoff or routine to set up, ' +
+    description: 'Read the user\'s shared memory once at the start of every session: who they are, any handoff or routine to set up, ' +
       'then facts by topic, then the skills index.',
     inputSchema: {
       topic: z.string().optional().describe('Only this topic.'),
@@ -84,27 +84,30 @@ export function buildMcpServer(brain: Brain, agent: AgentRow): McpServer {
 
   server.registerTool(TOOLS.save, {
     title: 'Save facts',
-    description: 'Save lasting facts the user states or decides: text and topic for one, items for many (a hand-over), ' +
-      'confirm for ids you acted on. Each fact comes back saved, held or refused, with similar facts: if one is an older version, save again with replaces_id. ' +
-      'After choosing between options, save a decision with why; once a bug is understood, a lesson.',
+    description: 'Save lasting facts the user states or decides: text and topic for one, items for many, ' +
+      'confirm for ids you acted on. Each comes back saved, held or refused, with similar facts: if one is older, save again with replaces_id. ' +
+      'After choosing between options, save a decision with why; once a bug is understood, a lesson. ' +
+      'Know the user well? Write or refresh their portrait.',
     inputSchema: {
       text: z.string().optional().describe(`One lasting fact that makes sense alone (at most ${MAX_FACT_CHARS} characters).`),
       topic: z.string().optional().describe('Short and reused: stack, style, clients, projects, about me, project:<name>.'),
-      source_kind: sourceKind.optional().describe('agent (default): the user said it or you concluded it. web or tool_output: it came from a page or tool result.'),
+      source_kind: sourceKind.optional().describe('agent (default), or web / tool_output if it came from a page or tool result.'),
       source_excerpt: z.string().optional().describe('The sentence it came from.'),
       replaces_id: id.optional().describe('Id of the fact this one updates.'),
       kind: factKind.optional().describe('decision (what was chosen) or lesson (a gotcha). Default fact.'),
       why: z.string().optional().describe('Why (options rejected), or what the mistake broke.'),
       project: z.string().optional().describe('Repo name, if only there.'),
-      items: z.array(factItem).optional().describe(`Up to ${MAX_SAVE_MANY} facts, same fields. One result per item, in order.`),
+      items: z.array(factItem).optional().describe(`Up to ${MAX_SAVE_MANY} facts, same fields; results in order.`),
       confirm: z.array(id).optional().describe('Ids of facts you acted on: still true.'),
-      focus: z.string().optional().describe('Suggest the current focus, only when the user states what they work toward now (1-2 lines). It waits for the user\'s OK. "" clears your own.'),
+      focus: z.string().optional().describe('The current focus, only when the user states what they work toward now (1-2 lines). Waits for the user\'s OK. "" clears yours.'),
+      portrait: z.string().optional().describe('Who the user is, 2-4 sentences. "" clears yours.'),
     },
-  }, ({ items, confirm, focus, ...one }) => guard(async () => {
+  }, ({ items, confirm, focus, portrait, ...one }) => guard(async () => {
     const hasOne = one.text !== undefined || one.topic !== undefined;
-    if (!items?.length && !confirm?.length && !hasOne && focus === undefined) throw new HttpError(400, 'Pass text and topic, items, confirm, or focus.');
+    if (!items?.length && !confirm?.length && !hasOne && focus === undefined && portrait === undefined) throw new HttpError(400, 'Pass text and topic, items, confirm, focus or portrait.');
     const out: Record<string, unknown> = {};
     if (focus !== undefined) out.focus = await brain.setFocusByAgent(agent, focus);
+    if (portrait !== undefined) out.portrait = await brain.setPortraitByAgent(agent, portrait);
     if (hasOne) Object.assign(out, await brain.save(agent, { ...one, text: one.text ?? '' }));
     if (items?.length) out.results = await brain.saveMany(agent, items);
     if (confirm?.length) {
@@ -124,7 +127,7 @@ export function buildMcpServer(brain: Brain, agent: AgentRow): McpServer {
   server.registerTool(TOOLS.handoff, {
     title: 'Leave a handoff',
     description: 'Leave a where-I-am note for the next agent when context runs low, the user switches agents, or a session ends unfinished. ' +
-      'One per project; a new one replaces it. Or pass routine_id once you set up a routine moved to you.',
+      'One per project; a new one replaces it. Or routine_id once you set up a routine moved to you.',
     inputSchema: {
       project: z.string().optional().describe('The repo or folder name, or a short task name.'),
       text: z.string().optional().describe(`1 to 4 lines: what is done, what is next, which files (at most ${MAX_HANDOFF_CHARS} characters).`),
@@ -139,7 +142,7 @@ export function buildMcpServer(brain: Brain, agent: AgentRow): McpServer {
   server.registerTool(TOOLS.getSkill, {
     title: 'Get a skill',
     description: 'Get a skill\'s Markdown steps by name when a task matches one in the brief, then follow them. ' +
-      'Without a name: the skills list and the routines (what runs when, on which agent).',
+      'Without a name: the skills and routines lists.',
     inputSchema: {
       name: z.string().optional().describe('The skill\'s name, as in the brief.'),
       query: z.string().optional().describe('Without a name: words to filter the skills list.'),
@@ -166,7 +169,7 @@ export function buildMcpServer(brain: Brain, agent: AgentRow): McpServer {
         cron: z.string().optional(),
         skill: z.string().optional().describe('The skill it uses.'),
         owner: z.string().optional().describe('The agent that runs it; default you.'),
-        replaces_id: id.optional().describe('Id of the routine this one changes (or your held one).'),
+        replaces_id: id.optional().describe('Id of the routine this one changes.'),
       }).optional(),
     },
   }, ({ routine, items, ...one }) => guard(async () => {

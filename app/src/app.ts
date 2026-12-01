@@ -486,8 +486,12 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
         topic: q.get('topic') ?? undefined, q: q.get('q') ?? undefined, status: q.get('status') ?? undefined,
         agent_id: q.get('agent_id') ? Number(q.get('agent_id')) : undefined,
         limit: q.get('limit') ? Number(q.get('limit')) : undefined, offset: q.get('offset') ? Number(q.get('offset')) : undefined,
+        kind: q.get('kind') ?? undefined, lean: q.get('lean') === '1',
       }));
     }
+    // Round 16 (spec 7.8): the Brain page's document (the brief as agents read it, and its size) and its map.
+    if (path === '/brain/document' && method === 'GET') return json(200, brain.briefDocument());
+    if (path === '/brain/map' && method === 'GET') return json(200, brain.brainMap());
     if ((m = path.match(/^\/facts\/(\d+)$/))) {
       if (method === 'GET') return json(200, brain.factDetail(id(m)));
       if (method === 'PATCH') return json(200, brain.editFact(id(m), pick(body, ['text', 'topic', 'pinned', 'status', 'type', 'why', 'project'])));
@@ -506,6 +510,14 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
       if (method === 'DELETE') return json(200, brain.clearFocusByUser());
     }
     if ((m = path.match(/^\/focus\/(\d+)$/)) && method === 'POST') return json(200, brain.focusAction(id(m), String(body.action ?? '')));
+
+    // The portrait (spec 7.8): the owner writes or clears it; agents' changes that wait are approved or dismissed.
+    if (path === '/portrait') {
+      if (method === 'GET') return json(200, brain.portraitState());
+      if (method === 'PUT') return json(200, brain.setPortraitByUser(body.text));
+      if (method === 'DELETE') return json(200, brain.clearPortraitByUser());
+    }
+    if ((m = path.match(/^\/portrait\/(\d+)$/)) && method === 'POST') return json(200, brain.portraitAction(id(m), String(body.action ?? '')));
 
     // Review ("needs a look")
     if (path === '/review' && method === 'GET') return json(200, brain.reviewList());

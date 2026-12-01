@@ -12,7 +12,7 @@ import { renderMarkdown } from './md.js';
 import { day, errorBox, h, loading, mark, monthYear, sourceKindLabel, toast } from './ui.js';
 
 /** The filter chips, in order. "All" comes first; a kind shows only when something of it waits. */
-export const GROUPS = [['facts', 'Facts'], ['skills', 'Skills'], ['routines', 'Routines'], ['focus', 'Focus'], ['handoffs', 'Handoffs']];
+export const GROUPS = [['facts', 'Facts'], ['skills', 'Skills'], ['routines', 'Routines'], ['focus', 'Focus'], ['portrait', 'Portrait'], ['handoffs', 'Handoffs']];
 
 /** The server's cap on one bulk Approve or Dismiss (MAX_BULK_REVIEW in src/brain.ts). */
 export const MAX_BULK = 100;
@@ -99,6 +99,15 @@ export function reviewRow(item, now = new Date()) {
       key: `focus:${f.id}`, group: 'focus', tag: 'Focus', title: clearing ? 'Clear the current focus' : f.text,
       sub: f.replaces ? `Now: “${f.replaces.text}”` : null,
       reason: reasonFor(f.flag_reason, f.set_by.name, f.created_at, now), bulk: { kind: 'focus', id: f.id },
+    };
+  }
+  if (item.kind === 'portrait') {
+    const p = item.portrait;
+    const clearing = p.action === 'clear';
+    return {
+      key: `portrait:${p.id}`, group: 'portrait', tag: 'Portrait', title: clearing ? 'Clear your portrait' : p.text,
+      sub: p.replaces ? `Now: “${p.replaces.text}”` : null,
+      reason: reasonFor(p.flag_reason, p.set_by.name, p.created_at, now), bulk: { kind: 'portrait', id: p.id },
     };
   }
   const f = item.fact;
@@ -358,6 +367,13 @@ export function singleActions(item) {
       dismiss: () => api.focusAction(item.focus.id, 'dismiss'), dismissed: clearing ? 'Kept your focus.' : 'Dismissed. Agents keep the current focus.',
     };
   }
+  if (item.kind === 'portrait') {
+    const clearing = item.portrait.action === 'clear';
+    return {
+      approve: () => api.portraitAction(item.portrait.id, 'approve'), approved: clearing ? 'Portrait cleared.' : 'Approved. Every agent reads the new portrait.',
+      dismiss: () => api.portraitAction(item.portrait.id, 'dismiss'), dismissed: clearing ? 'Kept your portrait.' : 'Dismissed. Agents keep the current portrait.',
+    };
+  }
   return {
     approve: () => api.decide(item.fact.id, 'approve'), approved: 'Approved. Every agent can read it now.',
     dismiss: () => api.decide(item.fact.id, 'dismiss'), dismissed: 'Dismissed. It never reached your agents.',
@@ -372,6 +388,7 @@ function detailView(item, act) {
   if (item.kind === 'routine') return routineDetail(item);
   if (item.kind === 'handoff') return handoffDetail(item);
   if (item.kind === 'focus') return focusDetail(item);
+  if (item.kind === 'portrait') return portraitDetail(item);
   if (item.kind === 'stale') return staleView(item, decide);
   if (item.kind === 'forget') return forgetView(item, decide);
   if (item.conflict) return conflictView(item, decide);
@@ -428,6 +445,18 @@ function focusDetail(item) {
       h('p', {}, h('span', { class: 'muted' }, 'Now: '), f.replaces.text),
       h('p', {}, h('span', { class: 'muted' }, 'Would be: '), clearing ? 'no focus' : f.text)) : h('p', { class: 'nrow-full' }, f.text),
     meta(`From ${f.set_by.name} · ${day(f.created_at)}`));
+}
+
+function portraitDetail(item) {
+  const p = item.portrait;
+  const clearing = p.action === 'clear';
+  return h('div', { class: 'review' },
+    why(p.flag_reason, clearing ? `${p.set_by.name} asked to clear your portrait`
+      : /Would change the portrait/.test(p.flag_reason ?? '') && !/Reads like/.test(p.flag_reason ?? '') ? `${p.set_by.name} wants to rewrite your portrait` : null),
+    p.replaces ? h('div', { class: 'nrow-change' },
+      h('p', {}, h('span', { class: 'muted' }, 'Now: '), p.replaces.text),
+      h('p', {}, h('span', { class: 'muted' }, 'Would be: '), clearing ? 'no portrait' : p.text)) : h('p', { class: 'nrow-full' }, p.text),
+    meta(`From ${p.set_by.name} · ${day(p.created_at)}`));
 }
 
 /** A held fact: all of it, why it waits, and Edit ("Save my version"). Approve and Dismiss are on the row. */

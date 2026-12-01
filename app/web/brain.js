@@ -1,4 +1,7 @@
-// Brain screen: topic sidebar, the to-do line (what waits for you), the list of facts, and the fact detail panel.
+// Brain screen (round 16, spec 7.8; picks A + C, B as a toggle): the to-do line, the portrait card, the area tiles,
+// then the brain as one document (exactly what agents read at the start of a session) or as a map. Topic pages (and
+// Decisions, Lessons) list their facts by importance, a page at a time. No topic sidebar: the tiles, the document's
+// headings and the map lead to every topic; Skills and Routines keep theirs (paintSidebar, below).
 
 import { api } from './api.js';
 import { rerender, setNeedsALook } from './app.js';
@@ -6,7 +9,11 @@ import { TRY_PROMPT, isEmpty, renderFirstRun, showFirstRun, tryItVisible } from 
 import { copyButton } from './connect.js';
 import { LIVE_POLL_MS, NEW_FOR_MS, newlySaved, paintLive } from './live.js';
 import { handoverRow, todoText } from './handover.js';
-import { age, focusSince, groupProfile, kindLabel, mostlyFrom, sideCount, whyLine } from './profile.js';
+import { focusSince, kindLabel, sideCount, whyLine } from './profile.js';
+import {
+  PORTRAIT_MAX, PORTRAIT_PROMPT, TOPIC_PAGE, areaIcon, areaLabel, areaTiles, budgetLine, documentSections, portraitLine, readView, writeView,
+} from './brainview.js';
+import { paintMap } from './brainmap.js';
 import {
   ago, day, errorBox, h, icon, loading, mark, plural, shortDate, sourceKindLabel, toast, topicLabel,
 } from './ui.js';
@@ -34,7 +41,7 @@ const newDot = () => h('span', { class: 'new-dot' }, h('span', { class: 'sr-only
 let clampSeq = 0;
 /**
  * A fact row in a list item with a quiet "more" after it: long text is cut at two lines, and "more" shows all of it
- * with its source chip (round 13). always: "more" even when nothing is cut (the profile, where the chip hides).
+ * with its source chip (round 13). always: "more" even when nothing is cut.
  */
 function clampItem(row, always) {
   const text = row.querySelector('.clamp');
@@ -55,68 +62,86 @@ function clampItem(row, always) {
 }
 
 const TOPIC_ICON = { stack: 'layers', style: 'list', clients: 'clipboard', projects: 'folder', 'about me': 'user' };
-/** The default view's heading (round-11 pick 3B); a topic page is titled by its topic. */
-const PROFILE_TITLE = 'What your agents know about you';
-/** The profile shows this many facts per section; the rest are a click away on the topic pages. */
-const SECTION_FACTS = 6;
+/** The document's heading (round 16, pick C). */
+const DOC_TITLE = 'Your brain';
 
-export async function renderBrain(main, { rest }) {
-  const topic = rest[0] ? decodeURIComponent(rest[0]) : null;
+/** The remembered Document | Map choice (per browser; private mode keeps it for the page only). */
+let viewMem = null;
+const storage = () => { try { return window.localStorage; } catch { return null; } };
+const currentView = () => viewMem ?? readView(storage());
+
+export async function renderBrain(main, { rest, screen }) {
+  // #/decisions and #/lessons are pages like a topic's (round 16: the tiles and the document's headings lead there).
+  const kind = screen === 'decisions' ? 'decision' : screen === 'lessons' ? 'lesson' : null;
+  const topic = !kind && rest[0] ? decodeURIComponent(rest[0]) : null;
+  const sub = topic ?? kind;
   main.replaceChildren(h('div', { class: 'page' }, loading('Loading your brain…')));
 
-  if (state.q.length < SEARCH_MIN || topic !== state.topic) state.q = '';
-  state.topic = topic;
-  const [agentsRes, data, handoffsRes, activityRes, handoverRes] = await Promise.all([api.agents(), api.brain({ topic }), api.handoffs(),
-    api.activity().catch(() => ({ events: [] })), api.handover().catch(() => ({ handover: null }))]);
+  if (state.q.length < SEARCH_MIN || sub !== state.topic) state.q = '';
+  state.topic = sub;
+  const [agentsRes, data, handoffsRes, activityRes, handoverRes, docRes] = await Promise.all([api.agents(),
+    sub ? api.brain({ topic, kind, limit: TOPIC_PAGE }) : api.brain({ lean: true }), api.handoffs(),
+    api.activity().catch(() => ({ events: [] })), api.handover().catch(() => ({ handover: null })),
+    sub ? null : api.brainDocument().catch(() => null)]);
   setNeedsALook(data.needs_a_look);
 
   // First run (round-11 pick 2B): only while the brain is empty. Once an agent saved something, the Brain page shows
   // (with a one-time "Try it" line), so nobody waits on a setup screen that never ends.
-  if (!topic && showFirstRun({ empty: isEmpty(data, handoffsRes) })) {
+  if (!sub && showFirstRun({ empty: isEmpty(data, handoffsRes) })) {
     return renderFirstRun(main, { agentsRes, data, onNeeds: setNeedsALook, onDone: rerender });
   }
 
   // ---------------------------------------------------------------- layout
-  const sidebar = h('nav', { class: 'topics', 'aria-label': 'Topics' });
   const trySlot = h('div', { class: 'try-slot' });
   // Round 15: one to-do line for everything that waits (Needs a look and a new agent's handover), folded by default.
+  // Round 16: it stays above the portrait.
   const todoSlot = h('div', { class: 'todo-slot' });
   const liveSlot = h('div', { class: 'live-slot' });
   const progress = h('div', { class: 'progress-slot' });
-  // Spec 6.23 (round-12 pick A): the current focus, right under the title on the profile.
-  const focusSlot = h('div', { class: 'focus-slot' });
-  const title = h('h1', { class: `brain-title${topic ? '' : ' brain-title-profile'}`, tabindex: '-1' }, topic ? topicLabel(topic) : PROFILE_TITLE);
+  const portraitSlot = h('div', { class: 'portrait-slot' });
+  const tilesSlot = h('div', { class: 'tiles-slot' });
+  const budgetSlot = h('div', { class: 'budget-slot' });
+  const toggleSlot = h('div', { class: 'view-toggle-slot' });
+  const titleText = kind === 'decision' ? 'Decisions' : kind === 'lesson' ? 'Lessons' : topic ? areaLabel(topic) : DOC_TITLE;
+  const title = h('h1', { class: `brain-title${sub ? '' : ' brain-title-doc'}`, tabindex: '-1', id: 'brain-title' }, titleText);
+  const subtitle = h('p', { class: 'brain-sub' });
   const search = h('input', {
-    type: 'search', class: 'search-input', placeholder: 'Search…', 'aria-label': 'Search what your brain knows',
+    type: 'search', class: 'search-input', placeholder: sub ? `Search ${titleText}…` : 'Ask your brain…', 'aria-label': sub ? `Search ${titleText}` : 'Search what your brain knows',
     value: state.q, autocomplete: 'off',
   });
   search.value = state.q;
+  // On the map the panel's "Ask your brain…" is the search, so the heading's box steps aside.
+  const searchBox = h('label', { class: 'search' }, icon('search'), search);
   const list = h('div', { class: 'fact-area', 'aria-live': 'polite' });
   const drawerRoot = h('div', { class: 'drawer-root' });
 
-  main.replaceChildren(h('div', { class: 'brain' },
-    sidebar,
+  main.replaceChildren(h('div', { class: `brain brain-r16${sub ? ' brain-sub-page' : ''}` },
     h('section', { class: 'brain-main', 'aria-labelledby': 'brain-title' },
+      sub ? h('a', { class: 'back-link', href: '#/brain' }, icon('back', 16), 'Your brain') : null,
       trySlot,
       todoSlot,
       progress,
+      portraitSlot,
+      tilesSlot,
       h('div', { class: 'brain-head' },
-        // Live is one small grey line under the heading (round 15).
-        h('div', { class: 'brain-head-text' }, Object.assign(title, { id: 'brain-title' }), liveSlot),
-        h('label', { class: 'search' }, icon('search'), search)),
-      focusSlot,
+        h('div', { class: 'brain-head-text' }, title, subtitle, liveSlot),
+        h('div', { class: 'brain-tools' }, toggleSlot, searchBox)),
+      budgetSlot,
       list)),
   drawerRoot);
 
-  // current: the page (sidebar counts, review, this topic's facts). found: search results, or null. A search only asks
-  // for its matches (FTS), never the page again.
+  // current: the page (counts, review, this topic's facts). doc: the document (Everything). found: search results, or
+  // null. A search only asks for its matches (FTS), never the page again.
   let current = data;
+  let doc = docRes;
   let found = null;
   let handoffs = handoffsRes;
   let handover = handoverRes.handover;
+  let agents = agentsRes;
+  let view = currentView();
   // The "Try it" line shows until any agent has read the brain (round 15).
   const tryShow = tryItVisible(agentsRes);
-  // An agent's focus suggestion that waits: the focus strip asks it (not a second row in Needs a look).
+  // An agent's focus suggestion that waits: the focus line asks it (not a second row in Needs a look).
   let pendingFocus = null;
   let timer;
   let asked = 0;
@@ -146,7 +171,7 @@ export async function renderBrain(main, { rest }) {
   }
 
   async function loadPendingFocus() {
-    if (topic || !current.needs_a_look) { pendingFocus = null; return; }
+    if (sub || !current.needs_a_look) { pendingFocus = null; return; }
     try {
       pendingFocus = (await api.review()).items.find((it) => it.kind === 'focus') ?? null;
     } catch { pendingFocus = null; } // the to-do line still offers the review
@@ -155,7 +180,9 @@ export async function renderBrain(main, { rest }) {
   async function reload() {
     try {
       let ho;
-      [current, handoffs, ho] = await Promise.all([api.brain({ topic }), api.handoffs(), api.handover().catch(() => ({ handover }))]);
+      [current, handoffs, ho, doc, agents] = await Promise.all([
+        sub ? api.brain({ topic, kind, limit: Math.max(TOPIC_PAGE, current.facts.length) }) : api.brain({ lean: true }),
+        api.handoffs(), api.handover().catch(() => ({ handover })), sub ? null : api.brainDocument().catch(() => doc), api.agents().catch(() => agents)]);
       handover = ho.handover;
       await loadPendingFocus();
       setNeedsALook(current.needs_a_look);
@@ -168,7 +195,7 @@ export async function renderBrain(main, { rest }) {
   /** "Load more" on a topic page: the next page, added to what is shown. */
   async function loadMore() {
     try {
-      const next = await api.brain({ topic, offset: current.facts.length });
+      const next = await api.brain({ topic, kind, offset: current.facts.length, limit: TOPIC_PAGE });
       current = { ...current, facts: [...current.facts, ...next.facts], page: next.page };
       paint();
     } catch (e) {
@@ -176,40 +203,70 @@ export async function renderBrain(main, { rest }) {
     }
   }
 
+  const setView = (v) => {
+    view = v;
+    viewMem = v;
+    writeView(storage(), v);
+    state.q = '';
+    search.value = '';
+    found = null;
+    paint();
+  };
+
   function paint() {
     unseen = new Set(handover?.facts.map((f) => f.id) ?? []);
-    // The to-do line, Live and In progress are about the whole brain: on Everything only, so a topic page starts with
-    // its facts (audit fix; round 15: no to-do line on a topic page either).
-    paintTryLine(trySlot, tryShow && !topic && !state.q);
-    paintSidebar(sidebar, current, topic);
-    paintProgress(progress, topic ? [] : handoffs.active, reload);
     const openFact = (fact, row) => openDetail(drawerRoot, fact.id, row, reload);
-    const profile = !topic && !state.q;
-    // The focus suggestion is asked in the focus strip, so the list leaves it out here (it stays on topic pages).
-    const asked = profile && pendingFocus ? reviewRow(pendingFocus).key : null;
-    if (topic) todoSlot.replaceChildren();
-    else {
-      paintTodo(todoSlot, current.needs_a_look - (asked ? 1 : 0), handover, reload, {
-        hide: asked, fallback: title,
-        onSeen: () => { for (const id of unseen) fresh.delete(id); handover = null; void reload(); },
-      });
+    // The to-do line, Live and In progress are about the whole brain: on the Brain page only, so a topic page starts
+    // with its facts (audit fix; round 15: no to-do line on a topic page either).
+    paintTryLine(trySlot, tryShow && !sub && !state.q);
+    paintProgress(progress, sub ? [] : handoffs.active, reload);
+    if (sub) {
+      todoSlot.replaceChildren();
+      portraitSlot.replaceChildren();
+      tilesSlot.replaceChildren();
+      toggleSlot.replaceChildren();
+      budgetSlot.replaceChildren();
+      const count = current.page?.count ?? current.facts.length;
+      subtitle.textContent = `${plural(count, kind ? kindLabel(kind).toLowerCase() : 'fact')} · most important first`;
+      if (state.q && found) paintList(list, { ...current, facts: found }, topic, openFact, loadMore);
+      else paintTopicPage(list, current, { open: openFact, reload, loadMore, kind });
+      return;
     }
-    if (profile && (current.facts.length || current.focus || pendingFocus)) focusSlot.replaceChildren(focusStrip(current.focus ?? null, reload, pendingFocus));
-    else focusSlot.replaceChildren();
-    if (profile && (current.facts.length || current.focus)) paintProfile(list, current, openFact);
-    else {
-      const shown = state.q && found ? { ...current, facts: found } : current;
-      paintList(list, shown, topic, openFact, loadMore);
+    // The focus suggestion is asked in the document's focus line, so the to-do list leaves it out (it stays on topic pages).
+    const askedKey = pendingFocus ? reviewRow(pendingFocus).key : null;
+    paintTodo(todoSlot, current.needs_a_look - (askedKey ? 1 : 0), handover, reload, {
+      hide: askedKey, fallback: title,
+      onSeen: () => { for (const id of unseen) fresh.delete(id); handover = null; void reload(); },
+    });
+    portraitSlot.replaceChildren(portraitCard(current.portrait ?? null, agents, reload));
+    tilesSlot.replaceChildren(tilesRow(current, () => setView('map')));
+    toggleSlot.replaceChildren(viewToggle(view, setView));
+    searchBox.hidden = view === 'map' && !state.q;
+    if (state.q && found) {
+      subtitle.textContent = 'Search finds what the brief leaves out.';
+      budgetSlot.replaceChildren();
+      paintList(list, { ...current, facts: found }, null, openFact, loadMore);
+      return;
     }
+    if (view === 'map') {
+      subtitle.textContent = 'Every area your agents have filled, sized by how much they know.';
+      budgetSlot.replaceChildren();
+      paintMap(list, { focus: current.focus, open: openFact });
+      return;
+    }
+    subtitle.textContent = 'This is what your agents read at the start of every session.';
+    paintBudget(budgetSlot, doc);
+    if (!doc) { list.replaceChildren(errorBox('Could not load the document.', reload)); return; }
+    paintDocument(list, doc, { focus: current.focus ?? null, pendingFocus, reload, open: openFact });
   }
   paint();
 
   // The Live card (round-11 pick 1B): every LIVE_POLL_MS while the tab is visible. A fact an agent saves meanwhile
-  // reloads the list, where it shows with a small orange dot for NEW_FOR_MS (round 13: no more orange rows).
+  // reloads the page, where it shows with a small orange dot for NEW_FOR_MS (round 13: no more orange rows).
   let lastEvent = activityRes.events[0]?.id ?? 0;
   let liveTimer = null;
   let stopped = false;
-  if (!topic) paintLive(liveSlot, activityRes.events);
+  if (!sub) paintLive(liveSlot, activityRes.events);
   async function pollLive() {
     if (stopped) return;
     if (!document.hidden) {
@@ -218,8 +275,9 @@ export async function renderBrain(main, { rest }) {
         if (stopped) return;
         const added = newlySaved(r.events, lastEvent);
         lastEvent = r.events[0]?.id ?? lastEvent;
-        if (!topic) paintLive(liveSlot, r.events);
-        if (added.length) {
+        if (!sub) paintLive(liveSlot, r.events);
+        // The map keeps its own state (an open bubble): it refreshes on the next visit, not under the reader.
+        if (added.length && !(view === 'map' && !sub)) {
           const until = Date.now() + NEW_FOR_MS;
           for (const id of added) fresh.set(id, until);
           await reload();
@@ -348,31 +406,6 @@ function factRow(f, open) {
   return row;
 }
 
-// ---------------------------------------------------------------- profile (round-11 pick 3B)
-
-/**
- * The default view (under the focus strip): Decisions and Lessons (spec 6.23, round-12 pick A), then Who you
- * are, How you work, Projects, Stack, Rules and Other, each fact with its source chip.
- */
-function paintProfile(el, data, open) {
-  const sections = groupProfile(data);
-  el.replaceChildren(h('div', { class: 'profile' },
-    kindCard('decisions', 'Decisions', 'decision', data.decisions, data.decisions_count, open),
-    kindCard('lessons', 'Lessons', 'alert', data.lessons, data.lessons_count, open),
-    sections.map((s) => {
-    const facts = s.facts.slice(0, SECTION_FACTS);
-    const hidden = s.total - facts.length;
-    const from = mostlyFrom(facts);
-    return h('section', { class: `profile-card profile-${s.key}`, 'aria-labelledby': `profile-${s.key}` },
-      h('div', { class: 'profile-head' }, h('h2', { class: 'profile-title', id: `profile-${s.key}` }, icon(s.icon, 24), s.title),
-        from ? h('p', { class: 'profile-from' }, `mostly from ${from}`) : null),
-      h('ul', { class: 'profile-list' }, facts.map((f) => clampItem(profileFact(f, open), true))),
-      // Every topic of the section, with its count: the full list (Load more, editing) is its topic page.
-      h('p', { class: 'profile-topics' }, hidden > 0 ? `${hidden} more in ` : 'In ',
-        s.topics.map((t, i) => [i ? ', ' : '', h('a', { href: `#/brain/${encodeURIComponent(t.topic)}` }, `${topicLabel(t.topic)} (${t.count})`)])));
-  })));
-}
-
 /**
  * "Current focus: Launch the beta this week. … Edit · Clear · set 2 days ago" (round-12 pick A). Edit is inline; after
  * 14 days the strip turns stale and asks to update or clear it. With no focus: a quiet "Set focus".
@@ -393,7 +426,7 @@ function focusStrip(focus, reload, pending = null) {
     strip.className = `focus-strip${focus?.stale ? ' is-stale' : ''}${focus ? '' : ' is-empty'}`;
     if (!focus) {
       strip.replaceChildren(icon('target', 24),
-        h('p', { class: 'focus-text' }, h('strong', {}, 'Current focus: '), h('span', { class: 'muted' }, 'none. One or two lines on what you work toward now, read by every agent.')),
+        h('p', { class: 'focus-text' }, h('strong', {}, 'Current focus: '), h('span', { class: 'muted' }, 'Not set. One or two lines on what you work toward now, read by every agent.')),
         h('div', { class: 'focus-actions' }, h('button', { type: 'button', class: 'link-btn focus-link', onclick: edit }, 'Set focus')));
       return;
     }
@@ -446,59 +479,215 @@ function focusStrip(focus, reload, pending = null) {
   return strip;
 }
 
-/** The Decisions or Lessons card: each with its why and date, and its source chip. Nothing when there are none. */
-function kindCard(key, title, iconName, items, count, open) {
-  if (!items?.length) return null;
-  let expanded = false;
-  const list = h('ul', { class: 'profile-list' });
-  const foot = h('p', { class: 'profile-topics' });
-  const paintItems = () => {
-    const shown = expanded ? items : items.slice(0, SECTION_FACTS);
-    list.replaceChildren(...shown.map((f) => clampItem(kindFact(f, open), true)));
-    const more = items.length - shown.length;
-    const beyond = Math.max(0, (count ?? items.length) - items.length);
-    foot.replaceChildren(
-      more > 0 ? h('button', { type: 'button', class: 'link-btn', onclick: () => { expanded = true; paintItems(); } }, `Show ${more} more`) : null,
-      beyond > 0 ? `${more > 0 ? ' · ' : ''}${beyond} older: search to find them` : null);
-    foot.hidden = !more && !beyond;
+// ---------------------------------------------------------------- the portrait (round 16, pick A; spec 7.8)
+
+/**
+ * Who you are, in a few sentences, in large type: the agents that share it, the paragraph, and "Written by Grok Bot ·
+ * updated 1 hour ago · Edit". Edit is inline (Save, Cancel, Clear; Undo in the toast). With none yet: what it is, a
+ * prompt to copy into any agent, and "Write it yourself".
+ */
+function portraitCard(portrait, agentsRes, reload) {
+  const card = h('section', { class: 'portrait', 'aria-labelledby': 'portrait-title' });
+  const active = (agentsRes?.agents ?? []).filter((a) => !a.revoked_at);
+  const act = async (btn, fn, message) => {
+    btn.disabled = true;
+    try {
+      const r = await fn();
+      if (r.event_id) toast(message, { eventId: r.event_id, onUndone: reload });
+      await reload();
+    } catch (e) { toast(e.message, { error: true }); btn.disabled = false; }
   };
-  paintItems();
-  return h('section', { class: `profile-card profile-${key}`, 'aria-labelledby': `profile-${key}` },
-    h('h2', { class: 'profile-title', id: `profile-${key}` }, icon(iconName, 24), title), list, foot);
+  const marks = () => (active.length ? h('div', { class: 'portrait-agents' },
+    h('span', { class: 'portrait-marks', 'aria-hidden': 'true' }, active.slice(0, 5).map((a) => mark(a.kind, a.name, 'md'))),
+    h('span', { class: 'portrait-share' }, `${plural(active.length, 'agent')} share this`)) : null);
+  const show = () => {
+    card.className = `portrait${portrait ? '' : ' is-empty'}`;
+    if (!portrait) {
+      card.replaceChildren(marks(),
+        h('h2', { class: 'portrait-title', id: 'portrait-title' }, 'Your portrait'),
+        h('p', { class: 'portrait-empty' }, 'A few sentences on who you are and how you work. Every agent reads it first.'),
+        h('div', { class: 'portrait-ask' },
+          h('p', { class: 'portrait-prompt' }, h('span', { class: 'muted' }, 'Ask any agent: '), h('q', {}, PORTRAIT_PROMPT)),
+          copyButton(PORTRAIT_PROMPT, 'Copy', 'btn btn-copy portrait-copy'),
+          h('button', { type: 'button', class: 'link-btn portrait-write', onclick: edit }, 'Write it yourself')));
+      return;
+    }
+    card.replaceChildren(marks(),
+      h('h2', { class: 'sr-only', id: 'portrait-title' }, 'Your portrait'),
+      h('p', { class: 'portrait-text' }, portrait.text),
+      h('p', { class: 'portrait-meta' },
+        h('span', { title: new Date(portrait.created_at).toLocaleString() }, portraitLine(portrait, ago)),
+        h('span', { 'aria-hidden': 'true' }, ' · '),
+        h('button', { type: 'button', class: 'link-btn portrait-edit', onclick: edit }, 'Edit')));
+  };
+  const edit = () => {
+    const ta = h('textarea', { class: 'editor portrait-editor', rows: 4, maxlength: PORTRAIT_MAX, 'aria-label': 'Your portrait', placeholder: 'Thomas is a solo founder building CarryBrain. Likes calm, minimal design and short, plain answers.' });
+    ta.value = portrait?.text ?? '';
+    const left = h('span', { class: 'fineprint portrait-count', 'aria-live': 'polite' });
+    const count = () => { left.textContent = `${ta.value.length} / ${PORTRAIT_MAX}`; };
+    ta.addEventListener('input', count);
+    count();
+    const save = h('button', {
+      type: 'button', class: 'btn btn-main btn-sm',
+      onclick: () => act(save, () => (ta.value.trim() ? api.setPortrait(ta.value) : api.clearPortrait()), ta.value.trim() ? 'Portrait saved. Every agent reads it first.' : 'Portrait cleared.'),
+    }, 'Save');
+    const clear = portrait ? h('button', { type: 'button', class: 'btn btn-quiet btn-sm portrait-clear', onclick: () => act(clear, () => api.clearPortrait(), 'Portrait cleared. Agents no longer see it.') }, 'Clear') : null;
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save.click(); }
+      if (e.key === 'Escape') { e.stopPropagation(); show(); card.querySelector('.portrait-edit, .portrait-write')?.focus(); }
+    });
+    card.className = 'portrait is-editing';
+    card.replaceChildren(
+      h('label', { class: 'portrait-label', id: 'portrait-title' }, 'Your portrait', ta),
+      h('div', { class: 'portrait-edit-actions' }, save, h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: show }, 'Cancel'), clear,
+        h('span', { class: 'fineprint' }, '2 to 4 sentences. Every agent reads it first.'), left));
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  };
+  show();
+  return card;
 }
 
-function kindFact(f, open) {
-  const who = f.source.agent_name ?? 'Unknown agent';
-  const isNew = isNewFact(f);
-  const more = f.sources_count > 1 ? ` +${f.sources_count - 1}` : '';
-  const row = h('button', { type: 'button', class: `profile-fact kind-fact${isNew ? ' is-new' : ''}`, title: f.source.excerpt ? `“${f.source.excerpt}”` : null },
-    h('span', { class: 'profile-bullet', 'aria-hidden': isNew ? null : 'true' }, isNew ? h('span', { class: 'sr-only' }, 'New: ') : null),
-    h('span', { class: 'profile-body' },
-      h('span', { class: 'kind-text' }, h('span', { class: 'clamp' }, f.text),
-        f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
-        f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
-      h('span', { class: 'kind-why' }, whyLine(f)),
-      h('span', { class: 'source-chip' }, mark(f.source.agent_kind ?? (f.source.agent_id === null ? 'user' : null), who, 'xs'),
-        `${who}${more} · ${age(f.created_at)}`)));
-  row.addEventListener('click', () => open(f, row));
-  return row;
+// ---------------------------------------------------------------- area tiles (round 16, pick A)
+
+/** "Who you are 8 · Projects 12 · …" (at most six areas), Skills and Routines, and "All areas" that opens the map. */
+function tilesRow(data, openMap) {
+  const t = areaTiles(data);
+  const tile = (href, iconName, label, count, extra = {}) => h('li', {},
+    h('a', { class: `tile${extra.waiting ? ' is-waiting' : ''}`, href },
+      icon(iconName, 18), h('span', { class: 'tile-name' }, label),
+      h('span', { class: 'tile-count' }, extra.waiting ? h('span', { class: 'dot dot-orange', 'aria-hidden': 'true' }) : null, count)));
+  return h('nav', { class: 'tiles', 'aria-label': 'Areas' },
+    h('ul', { class: 'tile-list' },
+      t.areas.map((a) => tile(a.href, a.icon, a.label, a.count)),
+      t.tools.map((x) => tile(x.href, x.icon, x.label, sideCount(x.count, x.held), { waiting: x.held })),
+      t.more ? h('li', {}, h('button', { type: 'button', class: 'tile tile-all', onclick: openMap },
+        icon('all', 18), h('span', { class: 'tile-name' }, 'All areas'), h('span', { class: 'tile-count' }, t.more.total))) : null));
 }
 
-function profileFact(f, open) {
+/** Document | Map (round 16): a segmented toggle, remembered per browser. */
+function viewToggle(view, setView) {
+  const opt = (v, label, ico) => h('button', {
+    type: 'button', class: `seg${view === v ? ' is-on' : ''}`, 'aria-pressed': String(view === v),
+    onclick: () => { if (view !== v) { setView(v); document.querySelector(`.seg[data-view="${v}"]`)?.focus(); } }, 'data-view': v,
+  }, icon(ico, 16), label);
+  return h('div', { class: 'segmented', role: 'group', 'aria-label': 'View' }, opt('document', 'Document', 'list'), opt('map', 'Map', 'all'));
+}
+
+// ---------------------------------------------------------------- the document (round 16, pick C)
+
+/** "1,180 of 1,500 tokens used" and a thin bar: the brief's real size (GET /api/brain/document). */
+function paintBudget(slot, doc) {
+  if (!doc) { slot.replaceChildren(); return; }
+  const b = budgetLine(doc);
+  const bar = h('span', { class: 'budget-fill' });
+  bar.style.setProperty('--fill', String(b.fill));
+  slot.replaceChildren(h('div', { class: 'budget' },
+    h('div', { class: 'budget-bar', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(doc.budget_tokens), 'aria-valuenow': String(Math.min(doc.tokens, doc.budget_tokens)), 'aria-label': 'Brief size' }, bar),
+    h('p', { class: 'budget-text' }, b.text)));
+}
+
+/**
+ * The brain as one readable document, in the brief's order: the current focus, lessons, decisions, then each topic's
+ * lines with the agent that said it in the margin; then "Not in the brief": one line per topic ("Projects · 214 more"),
+ * never the facts themselves. Hover or focus a line for its pencil (inline edit) and pin.
+ */
+function paintDocument(el, doc, { focus, pendingFocus, reload, open }) {
+  const { sections, notIn } = documentSections(doc);
+  const heading = (s) => h('h2', { class: 'doc-heading', id: `doc-${s.key.replace(/[^a-z0-9]+/gi, '-')}` },
+    s.href ? h('a', { href: s.href }, s.title) : s.title,
+    s.kind === 'topic' && s.count > s.inBrief ? h('span', { class: 'doc-heading-more' }, `${s.inBrief} of ${s.count} in the brief`) : null);
+  el.replaceChildren(h('article', { class: 'doc', 'aria-label': 'What your agents read' },
+    sections.map((s) => h('section', { class: `doc-section doc-${s.kind}`, 'aria-labelledby': `doc-${s.key.replace(/[^a-z0-9]+/gi, '-')}` },
+      heading(s),
+      s.kind === 'focus'
+        ? h('div', { class: 'doc-focus' }, focusStrip(focus, reload, pendingFocus))
+        : h('ul', { class: 'doc-lines' }, s.facts.map((f) => docLine(f, { reload, open }))))),
+    notIn.length ? h('section', { class: 'doc-section doc-notin', 'aria-labelledby': 'doc-notin' },
+      h('h2', { class: 'doc-divider', id: 'doc-notin' }, h('span', {}, 'Not in the brief (found by search)')),
+      h('ul', { class: 'notin-list' }, notIn.map((r) => h('li', {},
+        h('a', { class: 'notin-row', href: r.href }, icon(areaIcon(r.topic), 16), h('span', { class: 'notin-name' }, r.label),
+          h('span', { class: 'notin-count' }, `${r.count.toLocaleString('en')} more`)))))) : null));
+}
+
+/** A topic page (or Decisions, Lessons): its facts by importance in the document's style, a page at a time. */
+function paintTopicPage(el, data, { open, reload, loadMore, kind }) {
+  const facts = data.facts;
+  if (!facts.length) {
+    el.replaceChildren(h('div', { class: 'list-empty' }, h('p', { class: 'muted' }, kind ? `No ${kindLabel(kind).toLowerCase()}s yet.` : 'No facts in this topic.')));
+    return;
+  }
+  const left = Math.max(0, (data.page?.count ?? 0) - facts.length);
+  const more = data.page?.has_more
+    ? h('p', { class: 'group-more' }, h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: (e) => { e.currentTarget.disabled = true; loadMore?.(); } },
+      `Load ${Math.min(left, TOPIC_PAGE)} more (${left.toLocaleString('en')} left)`))
+    : null;
+  el.replaceChildren(h('article', { class: 'doc doc-page' }, h('ul', { class: 'doc-lines' }, facts.map((f) => docLine(f, { reload, open, showTopic: !!kind }))), more));
+}
+
+/**
+ * One line of the document: the source agent's mark in the margin, the text (a decision or lesson with its why), and on
+ * hover or focus a pencil (inline edit, Undo in the toast) and a pin. The text opens the fact's panel (history, Remove).
+ */
+function docLine(f, { reload, open, showTopic = false }) {
   const who = f.source.agent_name ?? 'Unknown agent';
   const isNew = isNewFact(f);
-  const more = f.sources_count > 1 ? ` +${f.sources_count - 1}` : '';
-  const row = h('button', { type: 'button', class: `profile-fact${isNew ? ' is-new' : ''}`, title: f.source.excerpt ? `“${f.source.excerpt}”` : null },
-    h('span', { class: 'profile-bullet', 'aria-hidden': isNew ? null : 'true' }, isNew ? h('span', { class: 'sr-only' }, 'New: ') : null),
-    h('span', { class: 'profile-body' },
-      h('span', { class: 'profile-text' }, h('span', { class: 'clamp' }, f.text),
-        f.pinned ? h('span', { class: 'chip chip-sm' }, 'Pinned') : null,
-        f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null),
-      f.changed_from ? h('span', { class: 'fact-changed' }, `changed from ${f.changed_from.text}`) : null,
-      h('span', { class: 'source-chip' }, mark(f.source.agent_kind ?? (f.source.agent_id === null ? 'user' : null), who, 'xs'),
-        `${who}${more} · ${age(f.created_at)}`)));
-  row.addEventListener('click', () => open(f, row));
-  return row;
+  const li = h('li', { class: `doc-line${isNew ? ' is-new' : ''}${f.pinned ? ' is-pinned' : ''}` });
+  const textBtn = h('button', { type: 'button', class: 'doc-text', title: f.source.excerpt ? `“${f.source.excerpt}”` : null },
+    isNew ? newDot() : null,
+    h('span', { class: 'doc-words' }, f.text),
+    f.pinned ? h('span', { class: 'sr-only' }, ' (pinned)') : null,
+    f.old ? h('span', { class: 'tag-old', title: `Not confirmed since ${shortDate(f.last_confirmed_at)}` }, 'old') : null);
+  textBtn.addEventListener('click', () => open(f, textBtn));
+  const whyText = kindLabel(f.type) && (f.why || f.project) ? whyLine(f) : null;
+  const body = h('div', { class: 'doc-body' }, textBtn,
+    whyText ? h('p', { class: 'doc-why' }, f.why && f.type === 'decision' ? [h('em', {}, 'why: '), f.why] : whyText) : null,
+    showTopic ? h('p', { class: 'doc-why' }, topicLabel(f.topic)) : null);
+  const edit = h('button', { type: 'button', class: 'icon-btn icon-btn-sm doc-act', 'aria-label': `Edit: ${f.text.slice(0, 60)}`, title: 'Edit', onclick: () => startEdit() }, icon('edit', 16));
+  const pin = h('button', {
+    type: 'button', class: `icon-btn icon-btn-sm doc-act doc-pin${f.pinned ? ' is-on' : ''}`, 'aria-pressed': String(!!f.pinned), 'aria-label': `${f.pinned ? 'Unpin' : 'Pin'}: ${f.text.slice(0, 60)}`, title: f.pinned ? 'Unpin' : 'Pin',
+    onclick: async () => {
+      pin.disabled = true;
+      try {
+        const r = await api.editFact(f.id, { pinned: !f.pinned });
+        toast(f.pinned ? 'Unpinned.' : 'Pinned. Agents read it first.', { eventId: r.event_id, onUndone: reload });
+        await reload();
+      } catch (e) { toast(e.message, { error: true }); pin.disabled = false; }
+    },
+  }, icon('pin', 16));
+  const actions = h('div', { class: 'doc-actions' }, edit, pin);
+  const margin = h('span', { class: 'doc-mark', title: `${who} · ${day(f.created_at)}` }, mark(f.source.agent_kind ?? (f.source.agent_id === null ? 'user' : null), who, 'xs'),
+    h('span', { class: 'sr-only' }, `${who}: `));
+  li.append(margin, body, actions);
+
+  function startEdit() {
+    const ta = editor(f.text);
+    ta.classList.add('doc-editor');
+    ta.setAttribute('aria-label', 'Edit this fact');
+    const save = h('button', {
+      type: 'button', class: 'btn btn-main btn-sm',
+      onclick: async () => {
+        save.disabled = true;
+        try {
+          const r = await api.editFact(f.id, { text: ta.value });
+          toast('Saved. Every agent sees the new version.', { eventId: r.event_id, onUndone: reload });
+          await reload();
+        } catch (e) { toast(e.message, { error: true }); save.disabled = false; }
+      },
+    }, 'Save');
+    const cancel = () => { li.classList.remove('is-editing'); li.replaceChildren(margin, body, actions); edit.focus(); };
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save.click(); }
+      if (e.key === 'Escape') { e.stopPropagation(); cancel(); }
+    });
+    li.classList.add('is-editing');
+    li.replaceChildren(margin, h('div', { class: 'doc-body' }, ta,
+      h('div', { class: 'doc-edit-actions' }, save, h('button', { type: 'button', class: 'btn btn-quiet btn-sm', onclick: cancel }, 'Cancel'),
+        h('span', { class: 'fineprint' }, 'Enter saves · Esc cancels'))));
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+  return li;
 }
 
 // ---------------------------------------------------------------- the to-do line (round 15)
