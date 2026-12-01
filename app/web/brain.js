@@ -7,14 +7,12 @@ import { LIVE_POLL_MS, NEW_FOR_MS, newlySaved, paintLive } from './live.js';
 import { paintHandover } from './handover.js';
 import { age, conflictLabels, focusSince, groupProfile, kindLabel, mostlyFrom, sideCount, whyLine } from './profile.js';
 import {
-  ago, day, errorBox, h, icon, loading, mark, monthYear, plural, shortDate, sourceKindLabel, toast, topicLabel,
+  ago, day, errorBox, h, icon, loading, mark, plural, shortDate, sourceKindLabel, toast, topicLabel,
 } from './ui.js';
-import { renderMarkdown } from './md.js';
+import { editor, openReviewAt, paintBar } from './review.js';
 
-// Kept across re-renders so a topic change keeps the search and the open review.
-// focus: where keyboard focus goes after the review re-renders (null: leave it).
-//   'review' = the current item's first action, 'prev' / 'next' = that pager button, 'toggle' = the Review/Hide button.
-const state = { q: '', reviewOpen: false, reviewIndex: 0, focus: null };
+// Kept across re-renders so a topic change keeps the search. ("Needs a look" keeps its own, in review.js.)
+const state = { q: '' };
 
 /** Search waits this long after typing stops, and needs at least SEARCH_MIN characters. */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -181,7 +179,11 @@ export async function renderBrain(main, { rest }) {
     paintBar(bar, current.needs_a_look, reload);
     const openFact = (fact, row) => openDetail(drawerRoot, fact.id, row, reload);
     const profile = !topic && !state.q;
-    paintConflicts(conflictSlot, profile ? conflicts : [], reload, () => { state.reviewOpen = true; state.reviewIndex = 0; state.focus = 'review'; paintBar(bar, current.needs_a_look, reload); bar.scrollIntoView?.({ block: 'nearest' }); });
+    paintConflicts(conflictSlot, profile ? conflicts : [], reload, (key) => {
+      openReviewAt(key);
+      paintBar(bar, current.needs_a_look, reload);
+      bar.scrollIntoView?.({ block: 'start' });
+    });
     if (profile && (current.facts.length || current.focus)) focusSlot.replaceChildren(focusStrip(current.focus ?? null, reload));
     else focusSlot.replaceChildren();
     if (profile && (current.facts.length || current.focus)) paintProfile(list, current, openFact);
@@ -189,8 +191,6 @@ export async function renderBrain(main, { rest }) {
       const shown = state.q && found ? { ...current, facts: found } : current;
       paintList(list, shown, topic, openFact, loadMore);
     }
-    // The last item was decided and the review closed: focus the page heading, not <body>.
-    if (state.focus && !current.needs_a_look) { state.focus = null; title.focus(); }
   }
   paint();
 
@@ -508,7 +508,7 @@ function paintConflicts(slot, items, reload, more) {
       answer(oldF, short?.a, true, 'dismiss'), answer(newF, short?.b, false, 'approve')),
     h('p', { class: 'conflict-more' },
       items.length > 1 ? `${items.length - 1} more ${items.length === 2 ? 'disagreement' : 'disagreements'} · ` : '',
-      h('button', { type: 'button', class: 'link-btn', onclick: more }, 'Keep both, edit, or see everything that needs a look'))));
+      h('button', { type: 'button', class: 'link-btn', onclick: () => more(`fact:${newF.id}`) }, 'Keep both, edit, or see everything that needs a look'))));
 }
 
 // ---------------------------------------------------------------- "In progress" (open handoffs, spec 6.16)
@@ -538,304 +538,7 @@ function progressCard(ho, reload) {
       h('button', { type: 'button', class: 'btn btn-quiet btn-sm progress-done', onclick: done }, 'Mark done')));
 }
 
-// ---------------------------------------------------------------- "needs a look"
-
-/** The "needs a look" bar. Exported so the Skills and Routines pages show the same bar. */
-export function paintBar(slot, count, reload) {
-  if (!count) { slot.replaceChildren(); state.reviewOpen = false; return; }
-  const body = h('div', { class: 'needs-body', id: 'needs-body' });
-  const toggle = h('button', {
-    type: 'button', class: 'link-btn', 'aria-expanded': String(state.reviewOpen), 'aria-controls': 'needs-body',
-    onclick: () => {
-      state.reviewOpen = !state.reviewOpen;
-      state.reviewIndex = 0;
-      state.focus = state.reviewOpen ? 'review' : 'toggle';
-      paintBar(slot, count, reload);
-    },
-  }, state.reviewOpen ? 'Hide' : 'Review');
-  const box = h('div', { class: `needs${state.reviewOpen ? ' is-open' : ''}`, role: 'region', 'aria-label': 'Needs a look' },
-    h('div', { class: 'needs-head' },
-      h('span', { class: 'dot dot-orange', 'aria-hidden': 'true' }),
-      h('span', {}, `${count} ${count === 1 ? 'thing needs' : 'things need'} a look`),
-      h('span', { class: 'muted', 'aria-hidden': 'true' }, '·'),
-      toggle),
-    state.reviewOpen ? body : null);
-  slot.replaceChildren(box);
-  if (state.focus === 'toggle') { state.focus = null; toggle.focus(); }
-  if (state.reviewOpen) loadReview(body, reload);
-}
-
-async function loadReview(body, reload) {
-  body.replaceChildren(loading());
-  let items;
-  try { items = (await api.review()).items; } catch (e) { body.replaceChildren(errorBox(e.message, () => loadReview(body, reload))); return; }
-  if (!items.length) { reload(); return; }
-  state.reviewIndex = Math.min(state.reviewIndex, items.length - 1);
-  const i = state.reviewIndex;
-  const item = items[i];
-
-  const decide = async (action, opts, message) => {
-    try {
-      const r = await api.decide(item.fact.id, action, opts);
-      if (action === 'keep' || action === 'edit' || action === 'forget') state.reviewIndex = 0;
-      state.focus = 'review';
-      toast(message, { eventId: r.event_id, onUndone: reload });
-      await reload();
-    } catch (e) { toast(e.message, { error: true }); }
-  };
-
-  const pager = items.length > 1 ? h('div', { class: 'pager' },
-    h('button', { type: 'button', class: 'icon-btn pager-prev', 'aria-label': 'Previous', disabled: i === 0, onclick: () => { state.reviewIndex--; state.focus = 'prev'; loadReview(body, reload); } }, icon('back', 16)),
-    h('span', { class: 'pager-count', 'aria-live': 'polite' }, `${i + 1} of ${items.length}`),
-    h('button', { type: 'button', class: 'icon-btn icon-flip pager-next', 'aria-label': 'Next', disabled: i === items.length - 1, onclick: () => { state.reviewIndex++; state.focus = 'next'; loadReview(body, reload); } }, icon('back', 16)),
-  ) : null;
-
-  let view;
-  if (item.kind === 'skill') view = heldSkillView(item, reload);
-  else if (item.kind === 'routine') view = heldRoutineView(item, reload);
-  else if (item.kind === 'handoff') view = heldHandoffView(item, reload);
-  else if (item.kind === 'focus') view = heldFocusView(item, reload);
-  else if (item.kind === 'stale') view = staleView(item, decide);
-  else if (item.kind === 'forget') view = forgetView(item, decide);
-  else if (item.conflict) view = conflictView(item, decide);
-  else view = heldView(item, decide);
-  body.replaceChildren(view, pager);
-  focusReview(body);
-}
-
-/** Puts focus where state.focus asks, so it never falls to <body> when the review re-renders. */
-function focusReview(body) {
-  const want = state.focus;
-  if (!want) return;
-  state.focus = null;
-  const firstAction = body.querySelector('.review button:not([disabled])');
-  const pagerBtn = want === 'prev' || want === 'next' ? body.querySelector(`.pager-${want}:not([disabled])`) ?? body.querySelector('.pager button:not([disabled])') : null;
-  (pagerBtn ?? firstAction)?.focus();
-}
-
 const by = (f) => f.source.agent_name ?? 'an agent';
-
-function heldView(item, decide) {
-  const f = item.fact;
-  const text = h('p', { class: 'review-text' }, f.text);
-  const actions = h('div', { class: 'review-actions' });
-  const card = h('div', { class: 'review-card' },
-    h('p', { class: 'review-flag', title: f.flag_reason ?? null }, h('span', { class: 'chip' }, 'Held'), h('span', {}, plainReason(f.flag_reason))),
-    text,
-    h('p', { class: 'review-meta' }, `From ${by(f)} · ${sourceKindLabel(f.source.source_kind)} · ${day(f.created_at)}`));
-
-  const normal = () => actions.replaceChildren(
-    h('button', { type: 'button', class: 'btn btn-main', onclick: () => decide('dismiss', {}, 'Dismissed. It never reached your agents.') }, 'Dismiss'),
-    h('button', { type: 'button', class: 'btn btn-outline', onclick: editing }, 'Edit'),
-    h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => decide('approve', {}, 'Approved. Every agent can read it now.') }, 'Approve anyway'));
-  const editing = () => {
-    const ta = editor(f.text);
-    text.replaceWith(ta);
-    actions.replaceChildren(
-      h('button', { type: 'button', class: 'btn btn-main', onclick: () => decide('edit', { text: ta.value }, 'Saved your version.') }, 'Save my version'),
-      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { ta.replaceWith(text); normal(); } }, 'Cancel'));
-    ta.focus();
-  };
-  normal();
-  return h('div', { class: 'review review-held' }, card, actions);
-}
-
-function conflictView(item, decide) {
-  const oldF = item.conflict;
-  const newF = item.fact;
-  const sameAgent = oldF.source.agent_id === newF.source.agent_id;
-  const side = (f) => h('div', { class: 'versus-card' },
-    h('p', { class: 'versus-meta' }, mark(f.source.agent_kind, by(f), 'xs'), `${by(f)} · ${day(f.created_at)}`),
-    h('p', { class: 'versus-text' }, f.text));
-  const edit = h('div', { class: 'versus-edit', hidden: true });
-  const root = h('div', { class: 'review review-conflict' },
-    h('h2', { class: 'review-title' }, sameAgent ? 'This would change a fact' : 'Two agents disagree'),
-    h('p', { class: 'review-why', title: newF.flag_reason ?? null }, h('span', { class: 'chip' }, 'Held'), h('span', {}, plainReason(newF.flag_reason, true))),
-    h('div', { class: 'versus' },
-      h('div', { class: 'versus-col' }, side(oldF),
-        h('button', { type: 'button', class: 'btn btn-main btn-block', 'aria-label': `Keep this: ${oldF.text}`, onclick: () => decide('dismiss', {}, `Kept “${oldF.text}”.`) }, 'Keep this')),
-      h('span', { class: 'versus-vs', 'aria-hidden': 'true' }, 'vs'),
-      h('div', { class: 'versus-col' }, side(newF),
-        h('button', { type: 'button', class: 'btn btn-outline btn-block', 'aria-label': `Keep this: ${newF.text}`, onclick: () => decide('approve', {}, `Kept “${newF.text}”.`) }, 'Keep this'))),
-    h('div', { class: 'versus-more' },
-      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => decide('approve', { keep_both: true }, 'Kept both.') }, 'Keep both'),
-      h('button', {
-        type: 'button', class: 'btn btn-quiet',
-        onclick: () => {
-          const ta = editor(newF.text);
-          edit.replaceChildren(ta, h('div', { class: 'review-actions' },
-            h('button', { type: 'button', class: 'btn btn-outline', onclick: () => decide('edit', { text: ta.value }, 'Saved your version.') }, 'Save my version'),
-            h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { edit.hidden = true; } }, 'Cancel')));
-          edit.hidden = false;
-          ta.focus();
-        },
-      }, 'Edit')),
-    edit,
-    h('p', { class: 'fineprint center' }, 'The other one stays in history.'));
-  return root;
-}
-
-function forgetView(item, decide) {
-  const target = item.target;
-  const f = item.fact;
-  const why = f.source.excerpt;
-  return h('div', { class: 'review review-forget' },
-    h('div', { class: 'review-card' },
-      h('p', { class: 'review-flag' }, h('span', { class: 'chip' }, 'Forget?'), h('span', {}, 'An agent asked to forget this')),
-      h('p', { class: 'review-text' }, target ? target.text : f.text),
-      h('p', { class: 'review-meta' }, `Asked by ${by(f)} · ${day(f.created_at)}${why ? ` · “${why}”` : ''}`)),
-    h('div', { class: 'review-actions' },
-      h('button', { type: 'button', class: 'btn btn-main', onclick: () => decide('dismiss', {}, 'Kept. Agents still know it.') }, 'Keep'),
-      h('button', { type: 'button', class: 'btn btn-outline', onclick: () => decide('approve', {}, 'Forgotten. It stays in history.') }, 'Forget')));
-}
-
-/** "Still true?": the weekly old fact. Keep confirms it, Update saves a new version, Forget forgets it. */
-function staleView(item, decide) {
-  const f = item.fact;
-  const text = h('p', { class: 'review-text' }, f.text);
-  const actions = h('div', { class: 'review-actions' });
-  const normal = () => actions.replaceChildren(
-    h('button', { type: 'button', class: 'btn btn-main', onclick: () => decide('keep', {}, 'Kept. Marked as still true.') }, 'Keep'),
-    h('button', { type: 'button', class: 'btn btn-outline', onclick: editing }, 'Update'),
-    h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => decide('forget', {}, 'Forgotten. It stays in history.') }, 'Forget'));
-  const editing = () => {
-    const ta = editor(f.text);
-    text.replaceWith(ta);
-    actions.replaceChildren(
-      h('button', { type: 'button', class: 'btn btn-main', onclick: () => decide('edit', { text: ta.value }, 'Updated. Every agent sees the new version.') }, 'Save'),
-      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => { ta.replaceWith(text); normal(); } }, 'Cancel'));
-    ta.focus();
-  };
-  normal();
-  return h('div', { class: 'review review-stale' },
-    h('div', { class: 'review-card' },
-      h('p', { class: 'review-flag' }, h('span', { class: 'chip' }, 'Still true?'), h('span', {}, `Not confirmed since ${monthYear(f.last_confirmed_at)}`)),
-      text,
-      h('p', { class: 'review-meta' }, `Saved by ${by(f)} · ${day(f.created_at)}`)),
-    actions);
-}
-
-/** A handoff note that reads like an instruction to move data out. Approve makes it the open handoff. */
-function heldHandoffView(item, reload) {
-  const ho = item.handoff;
-  const act = async (action, message) => {
-    try {
-      const r = await api.handoffAction(ho.id, action);
-      toast(message, { eventId: r.event_id, onUndone: reload });
-      state.reviewIndex = 0;
-      state.focus = 'review';
-      reload();
-    } catch (e) { toast(e.message, { error: true }); }
-  };
-  return h('div', { class: 'review review-held' },
-    h('div', { class: 'review-card' },
-      h('p', { class: 'review-flag', title: ho.flag_reason ?? null }, h('span', { class: 'chip' }, 'Held handoff'), h('span', {}, plainReason(ho.flag_reason))),
-      h('p', { class: 'review-text review-text-sm' }, ho.text),
-      h('p', { class: 'review-meta' }, `From ${ho.from.name} · for ${ho.project} · ${day(ho.created_at)}`)),
-    h('div', { class: 'review-actions' },
-      h('button', { type: 'button', class: 'btn btn-main', onclick: () => act('dismiss', 'Dismissed. No agent will see it.') }, 'Dismiss'),
-      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => act('approve', 'Approved. The next agent picks it up.') }, 'Approve anyway')));
-}
-
-/** An agent's change to the focus the user (or another agent) set, or a text that reads like an instruction. */
-function heldFocusView(item, reload) {
-  const f = item.focus;
-  const act = async (action, message) => {
-    try {
-      const r = await api.focusAction(f.id, action);
-      toast(message, { eventId: r.event_id, onUndone: reload });
-      state.reviewIndex = 0;
-      state.focus = 'review';
-      reload();
-    } catch (e) { toast(e.message, { error: true }); }
-  };
-  const clearing = f.action === 'clear';
-  const now = f.replaces && !clearing ? h('p', { class: 'review-meta' }, `Now: “${f.replaces.text}”`) : null;
-  return h('div', { class: 'review review-held' },
-    h('div', { class: 'review-card' },
-      h('p', { class: 'review-flag', title: f.flag_reason ?? null }, h('span', { class: 'chip' }, clearing ? 'Clear focus?' : 'New focus?'),
-        h('span', {}, clearing ? `${f.set_by.name} asked to clear your focus` : /Would change the focus/.test(f.flag_reason ?? '') && !/Reads like/.test(f.flag_reason ?? '')
-          ? `${f.set_by.name} wants to change the current focus` : plainReason(f.flag_reason))),
-      h('p', { class: 'review-text review-text-sm' }, f.text),
-      now,
-      h('p', { class: 'review-meta' }, `From ${f.set_by.name} · ${day(f.created_at)}`)),
-    h('div', { class: 'review-actions' },
-      h('button', { type: 'button', class: 'btn btn-main', onclick: () => act('dismiss', clearing ? 'Kept your focus.' : 'Dismissed. Agents keep the current focus.') }, clearing ? 'Keep it' : 'Dismiss'),
-      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => act('approve', clearing ? 'Focus cleared.' : 'Approved. Every agent reads the new focus.') }, clearing ? 'Clear it' : 'Approve')));
-}
-
-/** A held skill from an agent (flagged, or an update to someone else's): name, "use when" and the steps. Dismiss is the safe default. */
-function heldSkillView(item, reload) {
-  const sk = item.skill;
-  const upd = item.update_of;
-  const act = async (action, message) => {
-    try {
-      const r = await api.skillAction(sk.id, action);
-      toast(message, { eventId: r.event_id, onUndone: reload });
-      state.reviewIndex = 0;
-      state.focus = 'review';
-      reload();
-    } catch (e) { toast(e.message, { error: true }); }
-  };
-  const risky = sk.flag_reason && /sending data outside|move data out|ignore earlier rules|Runs a script/.test(sk.flag_reason);
-  const why = upd ? `Would update ${upd.name} (v${upd.version}, by ${upd.source.agent_name})` : 'New skill from an agent';
-  return h('div', { class: 'review review-held review-skill' },
-    h('div', { class: 'review-card review-card-left' },
-      h('p', { class: 'review-flag', title: sk.flag_reason ?? null }, h('span', { class: 'chip' }, 'Held skill'),
-        h('span', {}, risky ? `${why}. ${plainReason(sk.flag_reason)}` : why)),
-      h('h3', { class: 'review-skill-name' }, sk.name),
-      h('p', { class: 'skill-use' }, `Use when: ${sk.description}`),
-      h('div', { class: 'review-skill-body' }, renderMarkdown(sk.body, { headingLevel: 4 })),
-      h('p', { class: 'review-meta' }, mark(sk.source.agent_kind, sk.source.agent_name, 'xs'),
-        `From ${sk.source.agent_name}${sk.source.via === 'file_import' || sk.source.via === 'import' ? ' · imported from a SKILL.md' : ''} · ${day(sk.created_at)}`)),
-    h('div', { class: 'review-actions' },
-      h('button', { type: 'button', class: 'btn btn-main', onclick: () => act('dismiss', 'Dismissed. No agent will see it.') }, 'Dismiss'),
-      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => act('approve', upd ? `Approved. Every agent uses v${sk.version} now.` : 'Approved. Every agent can use it now.') }, 'Approve')));
-}
-
-/** A held routine from an agent (flagged, changes someone else's, or names another runner). */
-function heldRoutineView(item, reload) {
-  const r = item.routine;
-  const act = async (action, message) => {
-    try {
-      const res = await api.routineAction(r.id, action);
-      toast(message, { eventId: res.event_id, onUndone: reload });
-      state.reviewIndex = 0;
-      state.focus = 'review';
-      reload();
-    } catch (e) { toast(e.message, { error: true }); }
-  };
-  return h('div', { class: 'review review-held' },
-    h('div', { class: 'review-card' },
-      h('p', { class: 'review-flag', title: r.flag_reason ?? null }, h('span', { class: 'chip' }, 'Held routine'),
-        h('span', {}, item.update_of ? `Would change ${item.update_of.name}` : `${r.source.name} listed a scheduled task`)),
-      h('p', { class: 'review-text review-text-sm' }, `${r.schedule} · ${r.name}`),
-      h('p', { class: 'review-meta' }, `Run by ${r.owner.name}${r.skill ? ` · uses ${r.skill.name}` : ''} · ${day(r.created_at)}`)),
-    h('div', { class: 'review-actions' },
-      h('button', { type: 'button', class: 'btn btn-main', onclick: () => act('dismiss', 'Dismissed. It stays off the list.') }, 'Dismiss'),
-      h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => act('approve', 'Approved. It is on the Routines list.') }, 'Approve')));
-}
-
-/** One short line from the server's hold reasons, e.g. "Reads like an instruction from a web page". The full text is the tooltip. */
-function plainReason(reason, conflict = false) {
-  if (!reason) return 'Waiting for your OK.';
-  const from = /web page/.test(reason) ? 'from a web page' : /tool result/.test(reason) ? 'from a tool result' : '';
-  if (/sending data outside|move data out/.test(reason)) {
-    const quote = /sending data outside: (".+?")(?: |$)/.exec(reason)?.[1];
-    return `Reads like sending data outside${quote ? `: ${quote}` : ''}`;
-  }
-  const instruction = /Reads like|Combines a link|Runs a script/.test(reason);
-  const changes = !conflict && /Would change/.test(reason);
-  let line = instruction ? `Reads like an instruction${from ? ` ${from}` : ' to agents'}` : from ? `Came ${from}` : '';
-  if (changes) line = line ? `${line}, and would change another agent's fact` : "Would change another agent's fact";
-  return line || reason;
-}
-
-function editor(value) {
-  const ta = h('textarea', { class: 'editor', rows: 2, maxlength: 500, 'aria-label': 'Fact text' });
-  ta.value = value;
-  return ta;
-}
 
 // ---------------------------------------------------------------- fact detail panel
 

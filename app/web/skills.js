@@ -3,7 +3,8 @@
 
 import { api } from './api.js';
 import { rerender, setNeedsALook } from './app.js';
-import { paintBar, paintSidebar } from './brain.js';
+import { paintSidebar } from './brain.js';
+import { paintBar } from './review.js';
 import { parseSkill } from './importparse.js';
 import { renderMarkdown } from './md.js';
 import { day, errorBox, h, icon, loading, mark, shortDate, toast } from './ui.js';
@@ -19,7 +20,8 @@ export async function renderSkills(main, { rest }) {
   const sidebar = h('nav', { class: 'topics', 'aria-label': 'Topics' });
   paintSidebar(sidebar, brain, null, 'skills');
   const bar = h('div', { class: 'needs-slot' });
-  paintBar(bar, brain.needs_a_look, rerender);
+  // Round 14: only the skills that wait, at the top (the Brain page lists everything).
+  paintBar(bar, brain.skills_held ?? 0, rerender, { only: 'skills' });
 
   if (detail) {
     const nav = h('nav', { class: 'skill-nav', 'aria-label': 'Skills' }, h('ul', {}, list.skills.map((s) => {

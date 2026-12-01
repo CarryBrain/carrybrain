@@ -1,6 +1,6 @@
 {
   "name": "@carrybrain/cli",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "One brain. Every agent you connect shares it. The CarryBrain CLI: connect your agents, scan what they know, sync memory files.",
   "keywords": [
     "mcp",

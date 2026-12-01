@@ -4,7 +4,8 @@
 
 import { api } from './api.js';
 import { rerender, setNeedsALook } from './app.js';
-import { paintBar, paintSidebar } from './brain.js';
+import { paintSidebar } from './brain.js';
+import { paintBar } from './review.js';
 import { ago, h, icon, loading, mark, toast } from './ui.js';
 
 export async function renderRoutines(main) {
@@ -16,7 +17,8 @@ export async function renderRoutines(main) {
   const sidebar = h('nav', { class: 'topics', 'aria-label': 'Topics' });
   paintSidebar(sidebar, brain, null, 'routines');
   const bar = h('div', { class: 'needs-slot' });
-  paintBar(bar, brain.needs_a_look, rerender);
+  // Round 14: only the routines that wait, at the top (the Brain page lists everything).
+  paintBar(bar, brain.routines_held ?? 0, rerender, { only: 'routines' });
 
   const notes = h('div', { class: 'dup-notes' }, data.duplicates.map((d) => dupNote(d)));
   const body = data.routines.length ? routineTable(data.routines, agents) : h('div', { class: 'list-empty' },

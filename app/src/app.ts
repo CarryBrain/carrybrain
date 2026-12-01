@@ -509,6 +509,8 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
 
     // Review ("needs a look")
     if (path === '/review' && method === 'GET') return json(200, brain.reviewList());
+    // Round 14: approve or dismiss several at once, one event and one Undo.
+    if (path === '/review/bulk' && method === 'POST') return json(200, brain.reviewBulk(body.action, body.items));
     if ((m = path.match(/^\/review\/(\d+)$/)) && method === 'POST') {
       return json(200, brain.review(id(m), body.action, pick(body, ['text', 'topic', 'keep_both'])));
     }

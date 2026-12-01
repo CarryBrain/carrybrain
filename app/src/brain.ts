@@ -96,6 +96,10 @@ export const HANDOVER_RECENT_DAYS = 7;
 export const HANDOVER_MAX = 200;
 /** Split: a fact becomes at most this many. */
 export const MAX_SPLIT_PARTS = 12;
+/** "Needs a look" bulk Approve / Dismiss (round 14): at most this many items in one event. */
+export const MAX_BULK_REVIEW = 100;
+/** What the bulk review takes: the items whose choice is plain approve or dismiss. */
+export const BULK_REVIEW_KINDS = ['fact', 'skill', 'routine', 'handoff', 'focus'] as const;
 
 export interface AgentRow {
   id: number; name: string; kind: AgentKind; token_hash: string; scope: Scope;
@@ -212,6 +216,8 @@ export interface EventDetail {
   focus?: Array<{ id: number; from: FocusStatus | null; to: FocusStatus }>;
   /** Handoff status changes, for undo. */
   handoff?: { id: number; from: HandoffStatus; to: HandoffStatus; replaced?: { id: number; from: HandoffStatus } };
+  /** A bulk review (round 14): the events of each item's own action, undone together by one Undo. */
+  events?: number[];
 }
 
 export { HttpError };
@@ -2274,6 +2280,50 @@ export class Brain {
     })();
   }
 
+  /**
+   * POST /api/review/bulk (round 14): approve or dismiss several held items at once. Each item runs its own action
+   * (the same as its single Approve or Dismiss), all in one transaction: one bad item and nothing is written. One
+   * review_approve / review_dismiss event lists their events, so one Undo takes the whole batch back.
+   */
+  reviewBulk(action: unknown, items: unknown) {
+    if (action !== 'approve' && action !== 'dismiss') throw new HttpError(400, 'action must be approve or dismiss.');
+    if (!Array.isArray(items) || !items.length) throw new HttpError(400, 'items must be a non-empty array of {kind, id}.');
+    if (items.length > MAX_BULK_REVIEW) throw new HttpError(400, `At most ${MAX_BULK_REVIEW} items at once.`);
+    const list: Array<{ kind: (typeof BULK_REVIEW_KINDS)[number]; id: number }> = [];
+    const seen = new Set<string>();
+    items.forEach((it, i) => {
+      const kind = (it as { kind?: unknown } | null)?.kind;
+      const id = Number((it as { id?: unknown } | null)?.id);
+      if (!BULK_REVIEW_KINDS.includes(kind as never)) throw new HttpError(400, `Item ${i + 1}: kind must be one of ${BULK_REVIEW_KINDS.join(', ')}.`);
+      if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, `Item ${i + 1}: id must be a positive whole number.`);
+      const key = `${kind}:${id}`;
+      if (!seen.has(key)) { seen.add(key); list.push({ kind: kind as (typeof BULK_REVIEW_KINDS)[number], id }); }
+    });
+    return this.db.transaction(() => {
+      const events: number[] = [];
+      for (const it of list) {
+        let r: { event_id: number | null };
+        try {
+          if (it.kind === 'fact') {
+            // Only a held save or forget request: "Still true?" (a live fact) has its own Keep / Update / Forget.
+            if (this.getFact(it.id)?.status !== 'held') throw new HttpError(404, 'No held item with that id.');
+            r = this.review(it.id, action);
+          } else if (it.kind === 'skill') r = this.skills.action(it.id, action);
+          else if (it.kind === 'routine') r = this.routines.action(it.id, action);
+          else if (it.kind === 'handoff') r = this.handoffAction(it.id, action);
+          else r = this.focusAction(it.id, action);
+        } catch (e) {
+          // Rethrown, so the whole batch rolls back; the message says which item.
+          if (e instanceof HttpError) throw new HttpError(e.status, `${it.kind} ${it.id}: ${e.message}`);
+          throw e;
+        }
+        if (r.event_id) events.push(r.event_id);
+      }
+      const eventId = this.logEvent(null, `review_${action}`, null, { events, count: list.length });
+      return { ok: true, event_id: eventId, count: list.length };
+    })();
+  }
+
   // ---------------------------------------------------------------- undo
 
   undo(eventId: number) {
@@ -2282,6 +2332,16 @@ export class Brain {
     if (!ev) throw new HttpError(404, 'Event not found');
     if (ev.undone_at) throw new HttpError(409, 'Already undone.');
     const detail: EventDetail = ev.detail ? JSON.parse(ev.detail) : {};
+    // A bulk review: each item's own event, newest first, then the batch itself. All or nothing.
+    if (detail.events) {
+      const children = detail.events;
+      return this.db.transaction(() => {
+        for (const child of [...children].reverse()) this.undo(child);
+        this.db.prepare('UPDATE events SET undone_at = ? WHERE id = ?').run(this.now(), ev.id);
+        const undoId = this.logEvent(null, 'undo', null, { reason: `undo of event ${ev.id}`, count: children.length });
+        return { ok: true, undone_event_id: ev.id, event_id: undoId, fact: null };
+      })();
+    }
     const handoffUndoable = ['handoff_done', 'handoff_reopen', 'handoff_approve', 'handoff_dismiss'].includes(ev.action);
     if (!detail.changes && !detail.pin && !detail.source_id && !detail.source_ids && !detail.confirmed && !(detail.handoff && handoffUndoable) && !detail.skills && !detail.routines && !detail.focus) {
       throw new HttpError(400, `A ${ev.action} event can't be undone.`);

@@ -133,6 +133,8 @@ export const api = {
 
   review: () => request('GET', '/review'),
   decide: (id, action, opts = {}) => request('POST', `/review/${id}`, { action, ...opts }),
+  /** Round 14: approve or dismiss several ({kind, id} each) as one event, so one Undo takes them all back. */
+  reviewBulk: (action, items) => request('POST', '/review/bulk', { action, items }),
 
   /** Agents with today's activity; "today" starts at the browser's local midnight. */
   agents: () => {
