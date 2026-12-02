@@ -45,7 +45,7 @@ export const BRIEF_SCAN_LIMIT = 400;
 /** Read-only events (get_brief, sync, search, skill lists, an agent's confirm) are kept this long (Brain.pruneEvents). */
 export const EVENT_RETENTION_DAYS = 30;
 /** Connect lists at most this many helpers per agent. */
-export const MAX_HELPERS_SHOWN = 12;
+export const MAX_HELPERS_SHOWN = 30;
 /** A helper's name: what an agent calls itself when several share one key (spec 7.9). */
 export const MAX_HELPER_CHARS = 40;
 

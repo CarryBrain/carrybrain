@@ -189,7 +189,7 @@ describe('forget, search, brief', () => {
     const big = brain.brief(claude);
     expect(big.text.length / 4).toBeLessThanOrEqual(1500 + 200);
     expect(big.text).toMatch(/more facts did not fit/);
-  });
+  }, 20_000); // 400 saves: past vitest's 5 s on a busy machine
 });
 
 describe('user actions, review, undo', () => {

@@ -52,6 +52,14 @@ describe('a helper on one key', () => {
     expect(byName.Writer.saves_7d).toBe(0);
   });
 
+  it('a search and a forget request carry the helper too', async () => {
+    const r = await brain.save(grok, { text: 'The user drinks green tea daily', topic: 'about me' }) as { id: number };
+    brain.search({ ...grok, helper: 'Ethan (Researcher)' }, 'green tea');
+    brain.forgetRequest({ ...grok, helper: 'Shipper' }, r.id, 'outdated');
+    const names = brain.listAgents().find((a) => a.id === grok.id)!.helpers.map((x) => x.name);
+    expect(names).toEqual(expect.arrayContaining(['Ethan (Researcher)', 'Shipper']));
+  });
+
   it('without a helper, nothing changes', async () => {
     await brain.save(grok, { text: 'The user prefers short answers', topic: 'style' });
     expect(brain.activity().events[0].agent.helper).toBeNull();

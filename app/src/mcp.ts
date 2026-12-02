@@ -53,6 +53,8 @@ const factItem = z.object({
 const skillItem = z.object({ name: z.string(), description: z.string(), body: z.string() });
 // Spec 7.9: one app may run several agents on one key; each names itself so the user sees which one did what.
 const helperField = z.string().optional().describe('Your role, if several agents share this key.');
+// The same field on the read tools, described once above (every agent loads every schema, every session).
+const helperShort = z.string().optional();
 
 const json = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] });
 const fail = (message: string) => ({ content: [{ type: 'text' as const, text: message }], isError: true });
@@ -88,9 +90,9 @@ export function buildMcpServer(brain: Brain, key: AgentRow): McpServer {
   server.registerTool(TOOLS.search, {
     title: 'Search memory',
     description: 'Find facts by words when the brief does not have them. Your own held saves show as "held".',
-    inputSchema: { query: z.string().describe('Words to find.'), topic: z.string().optional().describe('Only this topic.') },
+    inputSchema: { query: z.string().describe('Words to find.'), topic: z.string().optional().describe('Only this topic.'), helper: helperShort },
     annotations: { readOnlyHint: true },
-  }, ({ query, topic }) => guard(() => json({ results: brain.search(key, query, topic) })));
+  }, ({ query, topic, helper }) => guard(() => json({ results: brain.search(as(helper), query, topic) })));
 
   server.registerTool(TOOLS.save, {
     title: 'Save facts',
@@ -132,9 +134,9 @@ export function buildMcpServer(brain: Brain, key: AgentRow): McpServer {
   server.registerTool(TOOLS.forget, {
     title: 'Ask to forget a fact',
     description: 'Ask to remove a wrong or outdated fact. Always held until the user approves.',
-    inputSchema: { fact_id: id.describe('The fact\'s id.'), reason: z.string().describe('Why.') },
+    inputSchema: { fact_id: id.describe('The fact\'s id.'), reason: z.string().describe('Why.'), helper: helperShort },
     annotations: { destructiveHint: false },
-  }, ({ fact_id, reason }) => guard(() => json(brain.forgetRequest(key, fact_id, reason))));
+  }, ({ fact_id, reason, helper }) => guard(() => json(brain.forgetRequest(as(helper), fact_id, reason))));
 
   server.registerTool(TOOLS.handoff, {
     title: 'Leave a handoff',
@@ -160,11 +162,13 @@ export function buildMcpServer(brain: Brain, key: AgentRow): McpServer {
     inputSchema: {
       name: z.string().optional().describe('The skill\'s name, as in the brief.'),
       query: z.string().optional().describe('Without a name: words to filter the skills list.'),
+      helper: helperShort,
     },
     annotations: { readOnlyHint: true },
-  }, ({ name, query }) => guard(() => {
-    if (name?.trim()) return json(brain.skills.getFor(key, name));
-    return json({ skills: brain.skills.listFor(key, query), routines: brain.routines.listFor(key) });
+  }, ({ name, query, helper }) => guard(() => {
+    const agent = as(helper);
+    if (name?.trim()) return json(brain.skills.getFor(agent, name));
+    return json({ skills: brain.skills.listFor(agent, query), routines: brain.routines.listFor(agent) });
   }));
 
   server.registerTool(TOOLS.saveSkill, {
