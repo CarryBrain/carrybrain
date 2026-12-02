@@ -168,7 +168,7 @@ export class RoutineBook {
     const all = `${name}\n${schedule}\n${cron ?? ''}\n${input.skill ?? ''}`;
     const bad = detectSecret(all) ?? detectMarker(all);
     if (bad) {
-      this.b.logEvent(agent.id, 'refused', null, { reason: 'routine' });
+      this.b.logEvent(agent, 'refused', null, { reason: 'routine' });
       return { status: 'refused', reason: bad };
     }
     let target: RoutineRow | undefined;
@@ -211,7 +211,7 @@ export class RoutineBook {
         INSERT INTO routines (name, norm, schedule, cron, skill_id, owner_agent_id, status, source_agent_id, replaces_id, flag_reason, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(name, norm, schedule, cron, skill.root, owner, live ? 'live' : 'held', agent.id, replaces, flag, at).lastInsertRowid);
       changes.push({ id, before: { status: 'forgotten' }, after: { status: live ? 'live' : 'held' } });
-      this.b.logEvent(agent.id, 'routine_save', null, { routines: changes });
+      this.b.logEvent(agent, 'routine_save', null, { routines: changes });
       const note = skill.note ? { note: skill.note } : {};
       return live ? { status: 'saved', id, ...note } : { status: 'held', id, reason: `Held for the user's OK: ${flag}`, ...note };
     })();
@@ -240,7 +240,7 @@ export class RoutineBook {
     const stops = this.db.prepare(`SELECT * FROM routines WHERE stop_agent_id = ? AND (stop_told_at IS NULL OR stop_told_at >= ?) ORDER BY id`).all(agent.id, since) as RoutineRow[];
     this.markTold(stops);
     const held = this.db.prepare(`SELECT * FROM routines WHERE status = 'held' AND source_agent_id = ? ORDER BY id`).all(agent.id) as RoutineRow[];
-    this.b.logEvent(agent.id, 'list_routines', null, { count: live.length });
+    this.b.logEvent(agent, 'list_routines', null, { count: live.length });
     return {
       routines: live.map(line),
       set_up: setUp,
@@ -271,7 +271,7 @@ export class RoutineBook {
         owner_agent_id: agent.id, handoff_to_agent_id: null, handoff_at: null, moved_from_agent_id: old, moved_at: this.b.now(),
         stop_agent_id: tell ? old : null, stop_note: tell ? `moved to ${agent.name}` : null, stop_told_at: null,
       }, changes, `agent:${agent.id}`);
-      this.b.logEvent(agent.id, 'routine_handoff_done', null, { routines: changes });
+      this.b.logEvent(agent, 'routine_handoff_done', null, { routines: changes });
       return {
         status: 'done' as const, id: r.id, name: r.name, schedule: r.schedule,
         ...(tell ? { note: `${this.agentRef(old).name} is told to stop running it in its next brief.` } : {}),

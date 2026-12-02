@@ -211,10 +211,10 @@ function cliHelp(data, row) {
       h('h2', { class: 'other-h' }, '3. Connect your agents'),
       h('p', { class: 'muted' }, 'Finds your agents and gives each one its own key.'),
       command(row && row.id ? `carrybrain install ${row.id}` : 'carrybrain install', 'Install command'),
-      row?.rule && data.house_rule ? h('div', {},
+      row?.rule && (data.helper_rule || data.house_rule) ? h('div', {},
         h('h2', { class: 'other-h' }, `For each ${row.name} teammate`),
-        h('p', { class: 'muted' }, "Paste this into the teammate's instructions, as a backup:"),
-        command(data.house_rule, 'House rule')) : null,
+        h('p', { class: 'muted' }, "Paste this into each teammate's instructions, with its own name:"),
+        command(data.helper_rule || data.house_rule, 'Teammate rule')) : null,
       h('h2', { class: 'other-h' }, 'No browser on that computer?'),
       h('p', { class: 'muted' }, row && !row.via
         ? `Make a key for ${row.name} here and run what you get:`
@@ -294,7 +294,10 @@ async function renderAgent(main, row) {
       h('p', { class: 'fineprint conn-note' }, 'No carrybrain command yet? Run ', h('code', {}, setupCommand(data.public_url || location.origin)), ' instead: it installs it and connects every agent it finds.'),
       h('ul', { class: 'conn-checks' }, checks.map((c) => h('li', {}, icon('check', 18), c))),
       row.note ? h('p', { class: 'fineprint conn-note' }, row.note) : null,
-      row.rule && data.house_rule ? h('div', {}, h('p', { class: 'conn-step' }, "Paste this into each teammate's instructions"), command(data.house_rule, 'House rule')) : null,
+      row.rule && (data.helper_rule || data.house_rule) ? h('div', {},
+        h('p', { class: 'conn-step' }, "Paste this into each teammate's instructions, with its own name"),
+        h('p', { class: 'fineprint conn-note' }, 'Each teammate then reads your brain, saves what it learns, and shows by name on your Brain page.'),
+        command(data.helper_rule || data.house_rule, 'Teammate rule')) : null,
       h('p', { class: 'conn-step' }, `Start a new ${row.name} session`),
       connected && fresh
         ? h('p', { class: 'conn-done', role: 'status' }, h('span', { class: 'conn-done-mark' }, icon('check', 16)), `Connected · read your brain at session start${s.last ? ` (${ago(s.last)})` : ''}`)
@@ -348,7 +351,8 @@ export function agentRow(a, reload) {
   const info = h('div', { class: 'more-row-text' },
     h('p', { class: 'more-row-title' }, a.name),
     h('p', { class: 'agent-status' }, h('span', { class: `dot ${s.cls}`, 'aria-hidden': 'true' }), s.text),
-    act?.text ? h('p', { class: 'agent-activity' }, act.text) : null);
+    act?.text ? h('p', { class: 'agent-activity' }, act.text) : null,
+    a.revoked_at ? null : helpersLine(a));
   if (a.revoked_at) return [mark(a.kind, a.name, 'sm'), info, h('span', { class: 'status status-forgotten' }, 'revoked')];
 
   const setScope = async (scope) => {
@@ -388,6 +392,24 @@ export function agentRow(a, reload) {
   }, 'Revoke');
   actions.append(revoke);
   return [mark(a.kind, a.name, 'sm'), info, actions];
+}
+
+/**
+ * Spec 7.9: the agents that named themselves on this key in the last 7 days ("Researcher · 4 saves, 2h ago"), so a
+ * helper that only reads stands out. Nothing when none did.
+ */
+export function helpersLine(a) {
+  const list = a.helpers ?? [];
+  if (!list.length) return null;
+  return h('ul', { class: 'agent-helpers', 'aria-label': `${a.name}'s agents, last 7 days` }, list.map((x) => h('li', {},
+    h('span', { class: 'agent-helper-name' }, x.name),
+    h('span', { class: x.saves_7d ? 'muted' : 'agent-helper-quiet' }, ` · ${helperText(x)}`))));
+}
+
+/** "4 saves, last 2h ago" or "reads, never saved". */
+export function helperText(x) {
+  if (!x.saves_7d) return `reads only · seen ${ago(x.last_at)}`;
+  return `${plural(x.saves_7d, 'save')} · last ${ago(x.last_save_at ?? x.last_at)}`;
 }
 
 /** One activity line per card (spec 6.20), by priority: handoff left > handoff picked up > not reading > today's counts. */
@@ -532,6 +554,14 @@ function renderFlow(main, preKind) {
             h('button', { type: 'button', class: 'btn btn-copy copy-main', onclick: copy(s.chat_setup, 'Copy') }, 'Copy')),
           h('pre', { tabindex: '0', 'aria-label': `Setup message for ${s.title}` }, h('code', {}, s.chat_setup))),
         h('p', { class: 'once' }, icon('pin', 14), "You'll only see this once. It holds this agent's own key, so keep it private."),
+        s.helper_rule ? h('details', { class: 'file-sync' },
+          h('summary', {}, `Using several ${s.title} agents?`),
+          h('p', { class: 'muted' }, `The message asks ${s.title} to set up its other agents too. If one still doesn't save, give it the CarryBrain connector and paste this into its own instructions, with its name:`),
+          h('div', { class: 'code code-text' },
+            h('div', { class: 'code-head' },
+              h('span', {}, 'Instructions'),
+              h('button', { type: 'button', class: 'btn btn-copy', onclick: copy(s.helper_rule, 'Copy') }, 'Copy')),
+            h('pre', { tabindex: '0', 'aria-label': 'Rule for each agent' }, h('code', {}, s.helper_rule)))) : null,
         h('details', { class: 'file-sync' },
           h('summary', {}, 'Set it up by hand instead'),
           s.steps.length ? h('ol', { class: 'snippet-steps' }, s.steps.map((t) => h('li', {}, t))) : null,

@@ -60,10 +60,10 @@ describe('tools/list', () => {
     }
   });
 
-  it('stays small: the whole tools/list under 6.5 KB (10.3 KB with thirteen tools; 5.8 KB before decisions, lessons and focus), read tools marked read-only', async () => {
+  it('stays small: the whole tools/list under 7 KB (6.5 KB before helper; 10.3 KB with thirteen tools; 5.8 KB before decisions, lessons and focus), read tools marked read-only', async () => {
     const c = await connect(grok);
     const list = await c.listTools();
-    expect(Buffer.byteLength(JSON.stringify(list))).toBeLessThan(6500);
+    expect(Buffer.byteLength(JSON.stringify(list))).toBeLessThan(7000);
     const readOnly = list.tools.filter((x) => x.annotations?.readOnlyHint).map((x) => x.name).sort();
     expect(readOnly).toEqual([TOOLS.getSkill, TOOLS.search].sort());
   });

@@ -189,7 +189,7 @@ export class SkillBook {
       written_by: s.source_agent_id === null ? 'you' : names.get(s.source_agent_id)?.name ?? 'an agent',
       ...(s.status === 'held' ? { held_reason: s.flag_reason } : {}),
     }));
-    this.b.logEvent(agent.id, 'list_skills', null, { count: out.length });
+    this.b.logEvent(agent, 'list_skills', null, { count: out.length });
     return out;
   }
 
@@ -204,7 +204,7 @@ export class SkillBook {
       throw new HttpError(404, `No skill named "${name}".${known.length ? ` Skills: ${known.join(', ')}.` : ' There are no skills yet.'}`);
     }
     const v = this.view(s);
-    this.b.logEvent(agent.id, 'read_skill', null, { skill: s.id });
+    this.b.logEvent(agent, 'read_skill', null, { skill: s.id });
     return {
       name: v.name, description: v.description, version: v.version, status: v.status,
       written_by: v.source.agent_name, updated_at: v.updated_at, steps: v.body,
@@ -219,7 +219,7 @@ export class SkillBook {
     let c: ReturnType<SkillBook['clean']>;
     try { c = this.clean(input); } catch (e) {
       if (!(e instanceof HttpError)) throw e;
-      if (e.status === 422) this.b.logEvent(agent.id, 'refused', null, { reason: 'skill', ...(opts.via ? { via: opts.via } : {}) });
+      if (e.status === 422) this.b.logEvent(agent, 'refused', null, { reason: 'skill', ...(opts.via ? { via: opts.via } : {}) });
       return { status: 'refused', name: String(input.name ?? '').slice(0, MAX_SKILL_NAME) || undefined, reason: e.message };
     }
 
@@ -269,13 +269,13 @@ export class SkillBook {
           if (other && this.get(other.id)?.status === 'live') this.setStatus(other.id, 'replaced', `agent:${agent.id}`, changes);
         }
         const id = this.insert({ ...c, status: 'live', agentId: agent.id, kind: 'agent', via: opts.via ?? null, replaces: target ?? null }, changes);
-        this.b.logEvent(agent.id, 'skill_save', null, detail());
+        this.b.logEvent(agent, 'skill_save', null, detail());
         return { status: 'saved', id, name: c.name, ...(target ? { update_of: { id: target.id, name: target.name } } : {}) };
       }
 
       const flag = [opts.via === 'file_import' ? IMPORT_HOLD : AGENT_HOLD, ...reasons].join(' ');
       const id = this.insert({ ...c, status: 'held', agentId: agent.id, kind: 'agent', via: opts.via ?? null, replaces: target ?? null, flag }, changes);
-      this.b.logEvent(agent.id, 'skill_save', null, detail());
+      this.b.logEvent(agent, 'skill_save', null, detail());
       return {
         status: 'held', id, name: c.name, reason: `Held for the user's OK: ${flag}`,
         ...(target ? { update_of: { id: target.id, name: target.name } } : {}),

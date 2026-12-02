@@ -21,7 +21,7 @@ import {
 import { homedir, hostname as osHostname } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { BRIEF_CLOSING, PRECOMPACT_NOTE } from './briefclose.js';
-import { HOUSE_RULE } from './snippets.js';
+import { HOUSE_RULE, helperRule } from './snippets.js';
 import { assertSafeUrl, baseUrl, findRepoRoot, readUserConfig, userConfigPath, type UserConfig } from './sync.js';
 
 // ---------------------------------------------------------------- context (everything a test replaces)
@@ -843,8 +843,8 @@ export function openbotSteps(mcpUrl: string | null): string[] {
     '  Claude Code teammates read ~/.claude only with "Use my Claude Code setup" on in OpenBot\'s settings: turn it on, and',
     '  carrybrain install claude-code covers their session start. To let them save, also add CarryBrain in OpenBot under',
     `  Connectors and MCP servers (a custom MCP server): URL ${url}, header Authorization: Bearer <your token>.`,
-    "Then paste this line into each OpenBot teammate's instructions, as a backup:",
-    `  ${HOUSE_RULE}`,
+    "Then paste this line into each OpenBot teammate's instructions, with its own name, so it saves what it learns:",
+    `  ${helperRule('Reviewer')}`,
   ];
 }
 

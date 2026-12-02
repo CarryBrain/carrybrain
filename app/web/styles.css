@@ -1812,3 +1812,9 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
   .bubble-agents .mark { width: 22px; height: 22px; padding: 3px; }
   .bubble-agents .mark:nth-child(n+3) { display: none; }
 }
+
+/* Spec 7.9: helpers (several agents on one key) */
+.live-helper { font-weight: 400; color: var(--muted); }
+.agent-helpers { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.agent-helper-name { font-weight: 550; }
+.agent-helper-quiet { color: rgba(255, 122, 47, .8); }

@@ -29,7 +29,7 @@ export function liveLines(events, n = LIVE_LINES) {
   const out = [];
   for (const e of events ?? []) {
     const prev = out[out.length - 1];
-    if (prev && e.kind !== 'save' && prev.kind === e.kind && prev.agent.id === e.agent.id) continue;
+    if (prev && e.kind !== 'save' && prev.kind === e.kind && prev.agent.id === e.agent.id && (prev.agent.helper ?? null) === (e.agent.helper ?? null)) continue;
     out.push(e);
     if (out.length >= n) break;
   }
@@ -68,7 +68,7 @@ function lineView(e, now, tag = 'li') {
   return h(tag, { class: 'live-row' },
     mark(e.agent.kind, e.agent.name, 'xs'),
     h('p', { class: 'live-line' },
-      h('span', { class: 'live-who' }, e.agent.name),
+      h('span', { class: 'live-who' }, e.agent.name, e.agent.helper ? h('span', { class: 'live-helper' }, ` · ${e.agent.helper}`) : null),
       h('span', { class: 'live-what' }, ` ${what}`),
       extra ? h('span', { class: 'live-meta' }, ` · ${extra}`) : null,
       h('span', { class: 'live-meta' }, ` · ${ago(e.at, now)}`)));

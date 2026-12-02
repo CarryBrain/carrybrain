@@ -9,7 +9,7 @@ import { AGENT_KINDS, HttpError, type AgentKind, type AgentRow, type Brain, type
 import { hostedAuth, LoginLimiter, memorySessionStore, selfHostAuth, type SessionStore, type UiAuth } from './auth.js';
 import type { Mode } from './config.js';
 import { buildMcpServer } from './mcp.js';
-import { buildSnippets, HOUSE_RULE, PUBLISHED_CLI, snippetClientFor } from './snippets.js';
+import { buildSnippets, HOUSE_RULE, PUBLISHED_CLI, helperRule, snippetClientFor } from './snippets.js';
 import type { RestoreService } from './restore.js';
 import { READ_PROMPT } from './briefclose.js';
 import { DeviceFlow, cleanLabel, isDevicePath } from './device.js';
@@ -532,7 +532,7 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
       return json(200, {
         agents: brain.listAgents({ todaySince: url.searchParams.get('today_since') ?? undefined }), mcp_url: mcpUrl(cfg),
         // Spec 6.21: which clients read the brief through a session-start hook ("Reads every session").
-        hooks: hookReads(brain), public_url: cfg.publicUrl.replace(/\/+$/, ''), read_prompt: READ_PROMPT, house_rule: HOUSE_RULE,
+        hooks: hookReads(brain), public_url: cfg.publicUrl.replace(/\/+$/, ''), read_prompt: READ_PROMPT, house_rule: HOUSE_RULE, helper_rule: helperRule('Reviewer'),
       });
     }
 

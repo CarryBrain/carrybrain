@@ -2,7 +2,7 @@
 // pill only says "Reads every session" once a session OpenBot started has read the brain. Plus the #/device helpers.
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { buildSnippets, HOUSE_RULE } from '../src/snippets.js';
+import { buildSnippets, HOUSE_RULE, helperRule } from '../src/snippets.js';
 import { HOOK_CLIENTS, cleanHookClient } from '../src/importdrafts.js';
 import { openbotSteps } from '../src/install.js';
 // @ts-expect-error plain JS module from the web UI
@@ -54,9 +54,10 @@ describe('snippets', () => {
     expect(byClient.claude_code.chat_setup).toBeUndefined();
   });
 
-  it('install openbot prints the house rule from snippets.ts, word for word', () => {
+  it('install openbot prints the teammate rule from snippets.ts, word for word', () => {
     const lines = openbotSteps(URL_);
-    expect(lines).toContain(`  ${HOUSE_RULE}`);
+    expect(lines).toContain(`  ${helperRule('Reviewer')}`);
+    expect(HOUSE_RULE).toMatch(/decisions and lessons/);
     expect(lines.join('\n')).toContain(`URL ${URL_}`);
     expect(lines.join('\n')).not.toMatch(/<your token>.*\?token=/);
   });

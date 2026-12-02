@@ -602,7 +602,8 @@ describe('carrybrain login and install (link sign-in, one key per agent)', () =>
     expect(out).toMatch(/^Claude Code$/m);
     expect(out).toContain('Codex teammates read ~/.codex');
     expect(out).toContain('Use my Claude Code setup');
-    expect(out).toContain('Use CarryBrain: call get_brief first; save lasting facts the user tells you.');
+    expect(out).toContain('Use CarryBrain (the connector). Start every task with get_brief.');
+    expect(out).toContain('pass helper = "<your name or role>"');
     expect(out).not.toMatch(/chat/i);
     // Declined: nothing else is installed, the steps still print.
     lines = [];

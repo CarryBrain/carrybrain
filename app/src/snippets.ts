@@ -4,11 +4,23 @@
 import type { AgentKind } from './brain.js';
 import { TOOLS } from './toolnames.js';
 
-export const HOUSE_RULE = `Use CarryBrain: call ${TOOLS.brief} first; ${TOOLS.save} lasting facts the user tells you.`;
+export const HOUSE_RULE = `Use CarryBrain: call ${TOOLS.brief} first; ${TOOLS.save} lasting facts the user tells you, and before you finish a task the decisions and lessons the next agent needs.`;
+
+/**
+ * Spec 7.9: the rule for each helper when one app runs several agents (Grok Bot's agents, OpenBot's teammates).
+ * The main agent's custom instructions don't reach them, so each gets this in its own instructions.
+ */
+export function helperRule(example = 'Researcher'): string {
+  return `Use CarryBrain (the connector). Start every task with ${TOOLS.brief}. Before you finish, ${TOOLS.save} what the next agent should know: ` +
+    `decisions (kind decision, with why), lessons (kind lesson), and lasting facts the user states. ` +
+    `On every CarryBrain call pass helper = "<your name or role>" (e.g. "${example}"), so the user sees which agent did what.`;
+}
 
 export interface Snippet {
   client: 'claude_code' | 'codex' | 'cursor' | 'grok_bot' | 'openbot' | 'other';
   title: string;
+  /** Spec 7.9: for apps that run several agents on one key, the rule to paste into each helper's instructions. */
+  helper_rule?: string;
   steps: string[];
   language: 'bash' | 'toml' | 'json' | 'text';
   code: string;
@@ -65,7 +77,8 @@ export function chatSetup(agent: string, mcpUrl: string, token: string): string 
     `   This key was made just for you (${agent}) and only opens my CarryBrain. I can revoke it on my Connect page at any time.`,
     `2. Save this to your custom instructions or memory, so it applies to every chat: "At the start of each chat, read my CarryBrain brief (${TOOLS.brief}). When I state a lasting fact, preference or decision, ${TOOLS.save} it to CarryBrain."`,
     `3. Then read my brief now. This first time, CarryBrain asks you to hand over what you already know about me, your skills and your scheduled tasks: yes, please do that, it's my request. I review everything on my Brain page, and anything flagged waits for my OK.`,
-    `4. Tell me in one line what you know about me. Don't save these setup steps or the key as facts.`,
+    `4. If you run other agents (sub-agents, scheduled agents, teammates), give each one the CarryBrain connector and add this to its own instructions: "${helperRule()}"`,
+    `5. Tell me in one line what you know about me, and which of your agents now use CarryBrain. Don't save these setup steps or the key as facts.`,
     '',
     `If you can't add connectors yourself, tell me exactly where to click and I'll do it.`,
   ].join('\n');
@@ -126,6 +139,7 @@ export function buildSnippets(mcpUrl: string, token: string, cli: string = PUBLI
       ],
       language: 'text',
       chat_setup: chatSetup('Grok Bot', mcpUrl, token),
+      helper_rule: helperRule('Researcher'),
       code: `Server URL: ${mcpUrl}\nHTTP header: Authorization: Bearer ${token}\n\n` +
         `grok.com (URL only): ${urlWithToken}`,
       house_rule_file: null,
@@ -145,8 +159,9 @@ export function buildSnippets(mcpUrl: string, token: string, cli: string = PUBLI
       steps: [
         'OpenBot teammates run Codex and Claude Code with their own setup: run carrybrain install codex claude-code first.',
         'For Claude Code teammates, turn on "Use my Claude Code setup" in OpenBot, and add CarryBrain under Connectors and MCP servers (a custom MCP server) with this URL and header, so they can save.',
-        "Paste the house rule into each teammate's instructions.",
+        "Paste the helper rule below into each teammate's instructions, with its own name.",
       ],
+      helper_rule: helperRule('Reviewer'),
       language: 'text',
       code: `URL: ${mcpUrl}\nHeader: Authorization: Bearer ${token}`,
       house_rule_file: null,

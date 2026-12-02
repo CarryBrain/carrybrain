@@ -827,7 +827,7 @@ async function openDetail(root, id, trigger, reload) {
   const sources = h('ul', { class: 'said-by' }, d.sources.map((s) =>
     h('li', { class: 'chip chip-source', title: s.excerpt ? `“${s.excerpt}”` : sourceKindLabel(s.source_kind) },
       mark(s.agent_kind ?? (s.agent_id === null ? 'user' : null), s.agent_name ?? '?', 'xs'),
-      `${s.agent_name ?? 'Unknown agent'} · ${day(s.at)}`)));
+      `${s.agent_name ?? 'Unknown agent'}${s.helper ? ` · ${s.helper}` : ''} · ${day(s.at)}`)));
   const excerpts = d.sources.filter((s) => s.excerpt).map((s) =>
     h('li', {}, h('q', {}, s.excerpt), h('span', { class: 'muted' }, ` ${s.agent_name ?? ''}, ${sourceKindLabel(s.source_kind)}`)));
 

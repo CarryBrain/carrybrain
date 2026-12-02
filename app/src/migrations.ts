@@ -470,6 +470,17 @@ END;
 CREATE INDEX facts_topic_rank ON facts(topic, pinned DESC, use_count DESC, created_at DESC, id DESC) WHERE status = 'live' AND action = 'save';
 `,
   },
+  {
+    // Helpers (spec 7.9): one app (Grok Bot, OpenBot) runs several agents on one key. An agent may name itself on a
+    // save, a handoff or a read, so the Brain page, History and Connect say "Grok Bot · Researcher". Additive: two
+    // nullable columns and a partial index (Connect lists the last 7 days' helpers without scanning every event).
+    name: '009_helpers.sql',
+    sql: `
+ALTER TABLE events ADD COLUMN helper TEXT;
+ALTER TABLE fact_sources ADD COLUMN helper TEXT;
+CREATE INDEX events_helper_at ON events(at) WHERE helper IS NOT NULL;
+`,
+  },
 ];
 
 /**

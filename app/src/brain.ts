@@ -43,6 +43,21 @@ export const WRITES_PER_MINUTE = 60;
 export const BRIEF_SCAN_LIMIT = 400;
 /** Read-only events (get_brief, sync, search, skill lists, an agent's confirm) are kept this long (Brain.pruneEvents). */
 export const EVENT_RETENTION_DAYS = 30;
+/** Connect lists at most this many helpers per agent. */
+export const MAX_HELPERS_SHOWN = 12;
+/** A helper's name: what an agent calls itself when several share one key (spec 7.9). */
+export const MAX_HELPER_CHARS = 40;
+
+/**
+ * The helper name an agent passed, cleaned: letters, digits, spaces and - _ . ( ) only, at most MAX_HELPER_CHARS, and
+ * null when it is empty or just the key's own name (then it adds nothing).
+ */
+export function cleanHelper(name: unknown, agentName = ''): string | null {
+  if (typeof name !== 'string') return null;
+  const s = name.normalize('NFKC').replace(/[^\p{L}\p{N} ._()-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_HELPER_CHARS).trim();
+  if (!s || s.toLowerCase() === agentName.trim().toLowerCase()) return null;
+  return s;
+}
 /** Pruning deletes in batches of this many rows, at most PRUNE_MAX_BATCHES per run. */
 export const PRUNE_BATCH = 500;
 export const PRUNE_MAX_BATCHES = 20;
@@ -117,11 +132,15 @@ export interface AgentRow {
   can_mint?: number;
   /** Migration 006: the login key that made this one (carrybrain install); revoking that one revokes this one. */
   parent_id?: number | null;
+  /** Not a column: the helper this call came from (one of several agents on one key), set by the MCP layer. */
+  helper?: string | null;
 }
 
 export interface AgentSummary {
   id: number; name: string; kind: AgentKind; scope: Scope; created_at: string; last_seen_at: string | null;
   revoked_at: string | null; learned_count: number; saves_7d: number; refused_count: number; briefs_read: number; active: boolean;
+  /** Helpers seen on this key in the last 7 days (spec 7.9), newest first. */
+  helpers: Array<{ name: string; last_at: string; saves_7d: number; last_save_at: string | null }>;
   /** Activity line (spec 6.20). "Today" starts at today_since (the browser's local midnight), default UTC midnight. */
   reads_today: number; learned_today: number; last_read_at: string | null;
   /**
@@ -139,8 +158,8 @@ export interface AgentSummary {
 
 /** One line of the Live card (Brain.activity). */
 export type ActivityEvent =
-  | { id: number; kind: 'read' | 'search'; at: string; agent: { id: number; name: string; kind: AgentKind; revoked: boolean }; count: number }
-  | { id: number; kind: 'save'; at: string; agent: { id: number; name: string; kind: AgentKind; revoked: boolean };
+  | { id: number; kind: 'read' | 'search'; at: string; agent: { id: number; name: string; kind: AgentKind; revoked: boolean; helper: string | null }; count: number }
+  | { id: number; kind: 'save'; at: string; agent: { id: number; name: string; kind: AgentKind; revoked: boolean; helper: string | null };
       fact: { id: number; status: Status; topic: string; text: string | null } | null; merged: boolean };
 
 export interface FactRow {
@@ -516,6 +535,17 @@ export class Brain {
       skills_count: Number(skills.get(a.id) ?? 0),
       routines_count: Number(routines.get(a.id) ?? 0),
     }));
+    // Helpers (spec 7.9): the agents that named themselves on this key in the last 7 days, newest first.
+    const helperRows = this.db.prepare(`
+      SELECT agent_id, helper, MAX(at) AS last_at, SUM(action = 'save') AS saves, MAX(CASE WHEN action = 'save' THEN at END) AS last_save_at
+      FROM events INDEXED BY events_helper_at WHERE helper IS NOT NULL AND agent_id IS NOT NULL AND at >= ? GROUP BY agent_id, helper ORDER BY last_at DESC`).all(since) as
+      Array<{ agent_id: number; helper: string; last_at: string; saves: number; last_save_at: string | null }>;
+    const helpers = new Map<number, AgentSummary['helpers']>();
+    for (const h of helperRows) {
+      const list = helpers.get(h.agent_id) ?? [];
+      if (list.length < MAX_HELPERS_SHOWN) list.push({ name: h.helper, last_at: h.last_at, saves_7d: Number(h.saves), last_save_at: h.last_save_at });
+      helpers.set(h.agent_id, list);
+    }
     const activeSince = this.ms() - 15 * 60_000;
     return rows.map((r) => {
       // One line per card, by priority: left a handoff > picked one up > not reading the brain > today's counts.
@@ -527,7 +557,7 @@ export class Brain {
         : !r.revoked_at && readBase && this.ms() - Date.parse(readBase) > 2 * DAY ? { kind: 'not_reading', days: idleDays }
         : r.reads_today || r.learned_today ? { kind: 'counts' }
         : { kind: 'quiet' };
-      return { ...r, active: !r.revoked_at && !!r.last_seen_at && Date.parse(r.last_seen_at) >= activeSince, activity } as AgentSummary;
+      return { ...r, active: !r.revoked_at && !!r.last_seen_at && Date.parse(r.last_seen_at) >= activeSince, activity, helpers: helpers.get(r.id) ?? [] } as AgentSummary;
     });
   }
 
@@ -540,17 +570,17 @@ export class Brain {
   activity(opts: { limit?: number } = {}): { events: ActivityEvent[] } {
     const limit = Math.min(Math.max(Math.floor(Number(opts.limit) || ACTIVITY_DEFAULT), 1), ACTIVITY_MAX);
     const rows = this.db.prepare(`
-      SELECT e.id, e.action, e.at, e.detail, e.fact_id, a.id AS agent_id, a.name, a.kind, a.revoked_at, f.text, f.status, f.topic
+      SELECT e.id, e.action, e.at, e.detail, e.fact_id, e.helper, a.id AS agent_id, a.name, a.kind, a.revoked_at, f.text, f.status, f.topic
       FROM events e JOIN agents a ON a.id = e.agent_id LEFT JOIN facts f ON f.id = e.fact_id
       WHERE e.action IN ('read_brief', 'sync', 'search', 'save') AND e.undone_at IS NULL
       ORDER BY e.id DESC LIMIT ?`).all(limit) as Array<{
-      id: number; action: string; at: string; detail: string | null; fact_id: number | null; agent_id: number; name: string; kind: AgentKind;
+      id: number; action: string; at: string; detail: string | null; fact_id: number | null; helper: string | null; agent_id: number; name: string; kind: AgentKind;
       revoked_at: string | null; text: string | null; status: Status | null; topic: string | null;
     }>;
     const events = rows.map((r): ActivityEvent => {
       let detail: EventDetail = {};
       try { detail = r.detail ? JSON.parse(r.detail) : {}; } catch { /* an old row */ }
-      const agent = { id: r.agent_id, name: r.name, kind: r.kind, revoked: !!r.revoked_at };
+      const agent = { id: r.agent_id, name: r.name, kind: r.kind, revoked: !!r.revoked_at, helper: r.helper };
       if (r.action !== 'save') {
         return { id: r.id, kind: r.action === 'search' ? 'search' : 'read', at: r.at, agent, count: Number(detail.count ?? 0) };
       }
@@ -578,11 +608,13 @@ export class Brain {
 
   // ---------------------------------------------------------------- events
 
-  logEvent(agentId: number | null, action: string, factId: number | null, detail?: EventDetail): number {
+  logEvent(by: number | AgentRow | null, action: string, factId: number | null, detail?: EventDetail): number {
     const at = this.now();
+    const agentId = by === null ? null : typeof by === 'number' ? by : by.id;
+    const helper = by !== null && typeof by === 'object' ? by.helper ?? null : null;
     const id = Number(this.db
-      .prepare('INSERT INTO events (agent_id, action, fact_id, detail, at) VALUES (?, ?, ?, ?, ?)')
-      .run(agentId, action, factId, detail ? JSON.stringify(detail) : null, at).lastInsertRowid);
+      .prepare('INSERT INTO events (agent_id, action, fact_id, detail, at, helper) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(agentId, action, factId, detail ? JSON.stringify(detail) : null, at, helper).lastInsertRowid);
     // The agent's all-time counts (listAgents), in the same write as its last_seen_at.
     if (agentId !== null && (action === 'read_brief' || action === 'sync')) {
       this.touched.set(agentId, this.ms());
@@ -601,14 +633,14 @@ export class Brain {
    */
   logRead(agent: AgentRow, action: (typeof READ_ACTIONS)[number], detail?: EventDetail): number | null {
     const t = this.ms();
-    const key = `${agent.id}:${action}`;
+    const key = `${agent.id}:${agent.helper ?? ''}:${action}`;
     const last = this.readLogged.get(key);
     const seen = this.readsSeen.get(agent.id) ?? (agent.brief_count ?? 0) + (agent.sync_count ?? 0);
     const counts = action === 'read_brief' || action === 'sync';
     if (last !== undefined && t - last < READ_LOG_EVERY_MS && t >= last && !(counts && seen < READ_LOG_ALWAYS_FIRST)) return null;
     this.readLogged.set(key, t);
     if (counts) this.readsSeen.set(agent.id, seen + 1);
-    return this.logEvent(agent.id, action, null, detail);
+    return this.logEvent(agent, action, null, detail);
   }
 
   // ---------------------------------------------------------------- facts: low level
@@ -634,7 +666,7 @@ export class Brain {
   }
 
   private insertFact(f: {
-    text: string; topic: string; status: Status; action?: 'save' | 'forget'; agentId: number | null; kind: SourceKind;
+    text: string; topic: string; status: Status; action?: 'save' | 'forget'; agentId: number | null; helper?: string | null; kind: SourceKind;
     excerpt?: string | null; replacesId?: number | null; flag?: string | null; pinned?: number;
     /** Jev's P(dated), when Jev judged this save. */
     dated?: number;
@@ -661,8 +693,8 @@ export class Brain {
       f.excerpt?.slice(0, 1000) ?? null, f.replacesId ?? null, f.flag ?? null, at, at, expires,
       f.factKind ?? 'fact', f.why || null, f.project || null).lastInsertRowid);
     if ((f.action ?? 'save') === 'save') {
-      this.db.prepare('INSERT INTO fact_sources (fact_id, agent_id, source_kind, excerpt, at) VALUES (?, ?, ?, ?, ?)')
-        .run(id, f.agentId, f.kind, f.excerpt?.slice(0, 1000) ?? null, at);
+      this.db.prepare('INSERT INTO fact_sources (fact_id, agent_id, source_kind, excerpt, at, helper) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, f.agentId, f.kind, f.excerpt?.slice(0, 1000) ?? null, at, f.helper ?? null);
     }
     changes.push({ id, from: null, to: f.status });
     return id;
@@ -792,9 +824,9 @@ export class Brain {
   }
 
   /** Adds a source to an existing fact (exact or judged duplicate). Returns the fact_sources id. No event. */
-  private addSource(agentId: number | null, fact: FactRow, kind: SourceKind, excerpt: string | undefined): number {
-    const sourceId = Number(this.db.prepare('INSERT INTO fact_sources (fact_id, agent_id, source_kind, excerpt, at) VALUES (?, ?, ?, ?, ?)')
-      .run(fact.id, agentId, kind, excerpt?.slice(0, 1000) ?? null, this.now()).lastInsertRowid);
+  private addSource(agentId: number | null, fact: FactRow, kind: SourceKind, excerpt: string | undefined, helper?: string | null): number {
+    const sourceId = Number(this.db.prepare('INSERT INTO fact_sources (fact_id, agent_id, source_kind, excerpt, at, helper) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(fact.id, agentId, kind, excerpt?.slice(0, 1000) ?? null, this.now(), helper ?? null).lastInsertRowid);
     // Saying the same thing again confirms it is still true (spec 6.17).
     if (fact.status === 'live') this.db.prepare('UPDATE facts SET last_confirmed_at = ? WHERE id = ?').run(this.now(), fact.id);
     return sourceId;
@@ -848,8 +880,8 @@ export class Brain {
     // 1. Refuse secrets and markers, before any judge. Nothing about the text is written anywhere.
     const pre = this.precheck(input);
     if ('reason' in pre) {
-      if (pre.code === 'secret') this.logEvent(agent.id, 'refused', null, userTyped ? saver.via : undefined);
-      if (pre.code === 'marker') this.logEvent(agent.id, 'refused', null, { reason: 'marker', ...saver.via });
+      if (pre.code === 'secret') this.logEvent(agent, 'refused', null, userTyped ? saver.via : undefined);
+      if (pre.code === 'marker') this.logEvent(agent, 'refused', null, { reason: 'marker', ...saver.via });
       return { status: 'refused', reason: pre.reason, similar: [] };
     }
     const { text } = pre;
@@ -948,12 +980,12 @@ export class Brain {
   private execute(saver: Saver, p: Plan, text: string, input: SaveInput, log = true): { result: SaveResult; changes: Change[]; sourceId?: number } {
     const agentId = saver.agent?.id ?? null;
     if (p.kind === 'refuse') {
-      if (log && p.code === 'not_lasting') this.logEvent(agentId, 'refused', null, p.meta);
+      if (log && p.code === 'not_lasting') this.logEvent(saver.agent ?? null, 'refused', null, p.meta);
       return { result: { status: 'refused', reason: p.reason, similar: p.similar }, changes: [] };
     }
     if (p.kind === 'merge') {
-      const sourceId = this.addSource(agentId, p.fact, saver.kind, input.source_excerpt);
-      if (log) this.logEvent(agentId, 'save', p.fact.id, { source_id: sourceId, ...p.meta });
+      const sourceId = this.addSource(agentId, p.fact, saver.kind, input.source_excerpt, saver.agent?.helper);
+      if (log) this.logEvent(saver.agent ?? null, 'save', p.fact.id, { source_id: sourceId, ...p.meta });
       if (log && agentId !== null && p.fact.status === 'live') this.bumpLearned(agentId);
       return { result: this.mergedResult(p.fact, text), changes: [], sourceId };
     }
@@ -961,11 +993,11 @@ export class Brain {
     const held = reasons.length > 0;
     const changes: Change[] = [];
     const id = this.insertFact({
-      text, topic, status: held ? 'held' : 'live', agentId, kind: saver.kind, excerpt: input.source_excerpt,
+      text, topic, status: held ? 'held' : 'live', agentId, helper: saver.agent?.helper, kind: saver.kind, excerpt: input.source_excerpt,
       replacesId: target?.id ?? null, flag: held ? reasons.join(' ') : null, dated: p.dated, ...factKindOf(input),
     }, changes);
     if (!held && target) this.setStatus(target.id, 'replaced', agentId === null ? 'user' : `agent:${agentId}`, changes);
-    if (log) this.logEvent(agentId, 'save', id, { changes, ...p.meta });
+    if (log) this.logEvent(saver.agent ?? null, 'save', id, { changes, ...p.meta });
     if (log && !held && agentId !== null) this.bumpLearned(agentId);
     return {
       result: {
@@ -1160,7 +1192,7 @@ export class Brain {
         this.db.prepare('UPDATE facts SET last_confirmed_at = ? WHERE id = ?').run(this.now(), id);
       }
       const eventId = confirmed.length
-        ? this.logEvent(agent?.id ?? null, 'confirm', confirmed.length === 1 ? confirmed[0].id : null, { confirmed })
+        ? this.logEvent(agent ?? null, 'confirm', confirmed.length === 1 ? confirmed[0].id : null, { confirmed })
         : null;
       return { confirmed: confirmed.map((c) => c.id), not_found: notFound, event_id: eventId };
     })();
@@ -1243,7 +1275,7 @@ export class Brain {
         text: target.text, topic: target.topic, status: 'held', action: 'forget', agentId: agent.id, kind: 'agent',
         excerpt: why || null, replacesId: target.id, flag: `Asked to forget${why ? `: ${why}` : '.'}`,
       }, changes);
-      this.logEvent(agent.id, 'forget', target.id, { changes });
+      this.logEvent(agent, 'forget', target.id, { changes });
       return { status: 'held' as const, id, reason: 'Forget requests from agents wait for the user\'s OK.', similar: [] };
     })();
   }
@@ -1635,7 +1667,7 @@ export class Brain {
     }
     if (h.status === 'open') {
       this.db.prepare(`UPDATE handoffs SET status = 'picked_up', picked_up_by_agent_id = ?, picked_up_at = ? WHERE id = ?`).run(agent.id, this.now(), h.id);
-      this.logEvent(agent.id, 'handoff_pickup', null, { handoff: { id: h.id, from: 'open', to: 'picked_up' } });
+      this.logEvent(agent, 'handoff_pickup', null, { handoff: { id: h.id, from: 'open', to: 'picked_up' } });
       h = this.getHandoff(h.id)!;
     }
     return {
@@ -1674,7 +1706,7 @@ export class Brain {
     }
     const secret = detectSecret(text) ?? detectMarker(`${text}\n${project}`);
     if (secret) {
-      this.logEvent(agent.id, 'refused', null, { reason: 'handoff' });
+      this.logEvent(agent, 'refused', null, { reason: 'handoff' });
       return { status: 'refused', reason: secret };
     }
     const verdict = await this.judge.judgeHandoff(text);
@@ -1685,14 +1717,14 @@ export class Brain {
         const reason = verdict.holdReasons.join(' ');
         const id = Number(this.db.prepare(`INSERT INTO handoffs (project, text, from_agent_id, status, flag_reason, created_at, expires_at)
           VALUES (?, ?, ?, 'held', ?, ?, ?)`).run(project, text, agent.id, reason, at, expires).lastInsertRowid);
-        this.logEvent(agent.id, 'handoff', null, { handoff: { id, from: 'held', to: 'held' }, judge: verdict.judge, ...(verdict.fallback ? { fallback: verdict.fallback } : {}) });
+        this.logEvent(agent, 'handoff', null, { handoff: { id, from: 'held', to: 'held' }, judge: verdict.judge, ...(verdict.fallback ? { fallback: verdict.fallback } : {}) });
         return { status: 'held', id, project, reason: `Held for the user's OK: ${reason}` };
       }
       const old = this.activeHandoff(project);
       if (old) this.db.prepare(`UPDATE handoffs SET status = 'replaced', closed_at = ?, closed_by = ? WHERE id = ?`).run(at, `agent:${agent.id}`, old.id);
       const id = Number(this.db.prepare(`INSERT INTO handoffs (project, text, from_agent_id, status, created_at, expires_at)
         VALUES (?, ?, ?, 'open', ?, ?)`).run(project, text, agent.id, at, expires).lastInsertRowid);
-      this.logEvent(agent.id, 'handoff', null, {
+      this.logEvent(agent, 'handoff', null, {
         handoff: { id, from: 'open', to: 'open', ...(old ? { replaced: { id: old.id, from: old.status } } : {}) },
         judge: verdict.judge, ...(verdict.fallback ? { fallback: verdict.fallback } : {}),
       });
@@ -1886,7 +1918,7 @@ export class Brain {
     if (!String(raw ?? '').trim()) return this.clearFocusByAgent(agent);
     const t = this.focusText(raw);
     if ('reason' in t) {
-      if (t.secret) this.logEvent(agent.id, 'refused', null, { reason: 'focus' });
+      if (t.secret) this.logEvent(agent, 'refused', null, { reason: 'focus' });
       return { status: 'refused', reason: t.reason };
     }
     const verdict = await this.judge.judgeHandoff(t.text);
@@ -1902,7 +1934,7 @@ export class Brain {
       const meta = { judge: verdict.judge, ...(verdict.fallback ? { fallback: verdict.fallback } : {}) };
       const reason = reasons.join(' ');
       const id = this.insertFocus({ text: t.text, status: 'held', agentId: agent.id, replacesId: live?.id, flag: reason }, changes);
-      this.logEvent(agent.id, 'focus_set', null, { focus: changes, ...meta });
+      this.logEvent(agent, 'focus_set', null, { focus: changes, ...meta });
       return { status: 'held', id, reason: `Suggested to the user, who decides on the Brain page: ${reason}` };
     })();
   }
@@ -1915,13 +1947,13 @@ export class Brain {
       const changes: NonNullable<EventDetail['focus']> = [];
       if (live.set_by_agent_id === agent.id) {
         this.setFocusStatus(live.id, 'cleared', `agent:${agent.id}`, changes);
-        this.logEvent(agent.id, 'focus_clear', null, { focus: changes });
+        this.logEvent(agent, 'focus_clear', null, { focus: changes });
         return { status: 'cleared', id: live.id };
       }
       const who = live.set_by_agent_id === null ? 'you' : this.agentName(live.set_by_agent_id);
       const reason = `Asked to clear the focus ${who} set.`;
       const id = this.insertFocus({ text: live.text, action: 'clear', status: 'held', agentId: agent.id, replacesId: live.id, flag: reason }, changes);
-      this.logEvent(agent.id, 'focus_clear', null, { focus: changes });
+      this.logEvent(agent, 'focus_clear', null, { focus: changes });
       return { status: 'held', id, reason: `Held for the user's OK: ${reason}` };
     })();
   }
@@ -2069,7 +2101,7 @@ export class Brain {
     if (!String(raw ?? '').trim()) return this.clearPortraitByAgent(agent);
     const t = this.portraitText(raw);
     if ('reason' in t) {
-      if (t.secret) this.logEvent(agent.id, 'refused', null, { reason: 'portrait' });
+      if (t.secret) this.logEvent(agent, 'refused', null, { reason: 'portrait' });
       return { status: 'refused', reason: t.reason };
     }
     const verdict = await this.judge.judgeHandoff(t.text);
@@ -2088,12 +2120,12 @@ export class Brain {
       if (!reasons.length) {
         if (live) this.setLineStatus('portrait', live.id, 'replaced', `agent:${agent.id}`, changes);
         const id = this.insertLine('portrait', { text: t.text, status: 'live', agentId: agent.id, replacesId: live?.id }, changes);
-        this.logEvent(agent.id, 'portrait_set', null, { portrait: changes, ...meta });
+        this.logEvent(agent, 'portrait_set', null, { portrait: changes, ...meta });
         return { status: 'saved', id };
       }
       const reason = reasons.join(' ');
       const id = this.insertLine('portrait', { text: t.text, status: 'held', agentId: agent.id, replacesId: live?.id, flag: reason }, changes);
-      this.logEvent(agent.id, 'portrait_set', null, { portrait: changes, ...meta });
+      this.logEvent(agent, 'portrait_set', null, { portrait: changes, ...meta });
       return { status: 'held', id, reason: `Held for the user's OK on the Brain page: ${reason}` };
     })();
   }
@@ -2106,12 +2138,12 @@ export class Brain {
       const changes: LineChanges = [];
       if (live.set_by_agent_id === agent.id) {
         this.setLineStatus('portrait', live.id, 'cleared', `agent:${agent.id}`, changes);
-        this.logEvent(agent.id, 'portrait_clear', null, { portrait: changes });
+        this.logEvent(agent, 'portrait_clear', null, { portrait: changes });
         return { status: 'cleared', id: live.id };
       }
       const reason = `Asked to clear the portrait ${live.set_by_agent_id === null ? 'you' : this.agentName(live.set_by_agent_id)} wrote.`;
       const id = this.insertLine('portrait', { text: live.text, action: 'clear', status: 'held', agentId: agent.id, replacesId: live.id, flag: reason }, changes);
-      this.logEvent(agent.id, 'portrait_clear', null, { portrait: changes });
+      this.logEvent(agent, 'portrait_clear', null, { portrait: changes });
       return { status: 'held', id, reason: `Held for the user's OK: ${reason}` };
     })();
   }
@@ -2372,7 +2404,7 @@ export class Brain {
     const fact = this.factView(this.mustFact(id).id)!;
     const sources = this.db.prepare(`
       SELECT s.id, s.agent_id, COALESCE(a.name, CASE WHEN s.agent_id IS NULL THEN 'You' END) AS agent_name, a.kind AS agent_kind,
-        s.source_kind, s.excerpt, s.at
+        s.source_kind, s.excerpt, s.at, s.helper
       FROM fact_sources s LEFT JOIN agents a ON a.id = s.agent_id WHERE s.fact_id = ? ORDER BY s.at`).all(id);
     // Walk back through replaces_id, then forward to newer versions.
     const chain: number[] = [id];
