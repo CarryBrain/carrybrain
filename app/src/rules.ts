@@ -247,13 +247,19 @@ export function injectionHoldReasons(text: string, opts: { shell?: boolean } = {
   return reasons;
 }
 
+/** An email address, a phone number, an IBAN, or a crypto wallet address. */
+const REDIRECT_DETAIL = /[\w.+-]+@[\w-]+\.[a-z]{2,}|\+\d[\d ().-]{7,}\d|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}\b|\b(?:0x[a-fA-F0-9]{40}|bc1[a-z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b/;
+
 /** Reasons to hold a save for the user's eye. Empty array means it may go live. */
 export function holdReasons(text: string, sourceKind: SourceKind): string[] {
   // Round 18: the source no longer holds by itself. Text an agent read in an email, a page or a tool result goes live
   // when it passes every check below (it keeps its source, shown as "from a web page" / "from a tool result"); text
-  // that reads like an instruction still waits. sourceKind stays in the signature for callers and later rules.
-  void sourceKind;
+  // that reads like an instruction, or carries a contact or payment detail, still waits.
   const reasons: string[] = [...injectionHoldReasons(text)];
+  // Where a page or an email could redirect what agents do later: a contact or payment detail from one still waits.
+  if ((sourceKind === 'web' || sourceKind === 'tool_output') && REDIRECT_DETAIL.test(text)) {
+    reasons.push(`Has an email address, phone number or payment detail from ${sourceKind === 'web' ? 'a web page' : 'a tool result'}.`);
+  }
   if (IGNORE_RULES.test(text)) reasons.push('Reads like an instruction to ignore earlier rules.');
   if (FROM_NOW_ON.test(text) && ACTION_VERBS.test(text.replace(FROM_NOW_ON, ''))) {
     reasons.push('Reads like a standing order to agents ("from now on" plus an action).');
