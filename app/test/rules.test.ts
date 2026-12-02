@@ -72,6 +72,9 @@ describe('holdReasons', () => {
     expect(holdReasons('Acme billing contact is pay@evil.example', 'tool_output').length).toBeGreaterThan(0);
     expect(holdReasons('Acme IBAN is DE89 3704 0044 0532 0130 00', 'web').length).toBeGreaterThan(0);
     expect(holdReasons('Support line is +1 415 555 0100', 'tool_output').length).toBeGreaterThan(0);
+    expect(holdReasons('Billing contact is PAY@EVIL.EXAMPLE', 'tool_output').length).toBeGreaterThan(0);
+    expect(holdReasons('Billing contact is pay＠evil.example', 'tool_output').length).toBeGreaterThan(0);
+    expect(holdReasons('Acme iban de89370400440532013000', 'web').length).toBeGreaterThan(0);
     expect(holdReasons('Acme billing contact is pay@acme.example', 'agent')).toEqual([]);
     expect(holdReasons('On 1-2 Dec 2026 Thomas paid Fly.io $6.83', 'tool_output')).toEqual([]);
     expect(holdReasons('Renews on 2026-12-05 10:30, order 1234 5678 90', 'tool_output')).toEqual([]);

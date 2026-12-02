@@ -247,8 +247,14 @@ export function injectionHoldReasons(text: string, opts: { shell?: boolean } = {
   return reasons;
 }
 
-/** An email address, a phone number, an IBAN, or a crypto wallet address. */
-const REDIRECT_DETAIL = /[\w.+-]+@[\w-]+\.[a-z]{2,}|\+\d[\d ().-]{7,}\d|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}\b|\b(?:0x[a-fA-F0-9]{40}|bc1[a-z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b/;
+/** An email address, a phone number, an IBAN, or a crypto wallet address (tested on NFKC text, so "＠" counts). */
+const REDIRECT_DETAIL = [
+  /[\w.+-]+\s*@\s*[\w-]+\.[a-z]{2,}/i,
+  /\+\s?\d[\d ().-]{7,}\d/,
+  /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{3,5}){2,8}\b/i,
+  /\b(?:0x[a-fA-F0-9]{40}|bc1[a-zA-Z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b/,
+];
+const hasRedirectDetail = (text: string) => { const t = text.normalize('NFKC'); return REDIRECT_DETAIL.some((r) => r.test(t)); };
 
 /** Reasons to hold a save for the user's eye. Empty array means it may go live. */
 export function holdReasons(text: string, sourceKind: SourceKind): string[] {
@@ -257,7 +263,7 @@ export function holdReasons(text: string, sourceKind: SourceKind): string[] {
   // that reads like an instruction, or carries a contact or payment detail, still waits.
   const reasons: string[] = [...injectionHoldReasons(text)];
   // Where a page or an email could redirect what agents do later: a contact or payment detail from one still waits.
-  if ((sourceKind === 'web' || sourceKind === 'tool_output') && REDIRECT_DETAIL.test(text)) {
+  if ((sourceKind === 'web' || sourceKind === 'tool_output') && hasRedirectDetail(text)) {
     reasons.push(`Has an email address, phone number or payment detail from ${sourceKind === 'web' ? 'a web page' : 'a tool result'}.`);
   }
   if (IGNORE_RULES.test(text)) reasons.push('Reads like an instruction to ignore earlier rules.');
