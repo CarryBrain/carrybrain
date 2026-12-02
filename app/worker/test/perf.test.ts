@@ -136,6 +136,16 @@ describe('rows-read budgets on a 10k-fact brain', () => {
     expect(m.value.length).toBe(BIG.agents + 1);
   });
 
+  it('history: a page of 50 changes and the reads counted per day', async () => {
+    const m = await measure((b) => b.history());
+    note('history', m);
+    expect(m.value.rows.length).toBe(50);
+    expect(m.read).toBeLessThan(3000);
+    const two = await measure((b) => b.history({ before: m.value.next! }));
+    note('history page 2', two);
+    expect(two.read).toBeLessThan(3000);
+  });
+
   it('syncFacts', async () => {
     const m = await measure((b) => b.syncFacts());
     note('syncFacts', m);

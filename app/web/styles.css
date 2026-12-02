@@ -1818,3 +1818,45 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
 .agent-helpers { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
 .agent-helper-name { font-weight: 550; }
 .agent-helper-quiet { color: rgba(255, 122, 47, .8); }
+
+/* History (spec 7.10, round-17 pick A) */
+.hist { max-width: 1080px; }
+.hist-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 20px 0 8px; }
+.hist-chips { padding-bottom: 0; flex: 1 1 auto; }
+.hist-search { flex: 0 1 320px; min-width: 200px; }
+.hist-day { margin-top: 24px; }
+.hist-day-title { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+.hist-rows { list-style: none; margin: 0; padding: 0; }
+.hist-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.hist-main {
+  flex: 1; min-width: 0; display: grid; grid-template-columns: 20px 190px 112px minmax(0, 1fr) 200px 64px;
+  align-items: center; gap: 12px; padding: 11px 4px; background: none; border: 0; color: var(--ink); text-align: left; font-size: 15px; cursor: pointer;
+}
+.hist-main:disabled { cursor: default; }
+.hist-main:hover:not(:disabled) .hist-text { color: var(--ink); }
+.hist-who { font-weight: 600; white-space: nowrap; }
+.hist-helper { font-weight: 400; color: var(--muted); }
+.hist-verb { color: var(--muted); white-space: nowrap; }
+.hist-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #D4D4D4; }
+.hist-row.is-open .hist-text { white-space: normal; }
+.hist-lede { margin: 6px 0 0; }
+.hist-who { overflow: hidden; text-overflow: ellipsis; }
+.hist-tags { display: flex; justify-content: flex-end; gap: 6px; min-width: 0; overflow: hidden; }
+.hist-tag { white-space: nowrap; }
+.chip-wait { color: var(--orange); border-color: rgba(255, 122, 47, .5); white-space: nowrap; }
+.hist-time { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; font-size: 14px; }
+.hist-undo { color: var(--orange); min-width: 44px; }
+.hist-undone { color: var(--muted); font-size: 13px; min-width: 44px; }
+.hist-row.is-undone .hist-text { text-decoration: line-through; color: var(--muted); }
+.hist-reads { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); color: var(--muted); font-size: 14px; }
+.hist-more { display: flex; justify-content: center; margin: 24px 0 40px; }
+@media (max-width: 720px) {
+  .hist-search { flex: 1 1 100%; }
+  .hist-main { grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-areas: "mark who time" "text text text" "tags tags tags"; row-gap: 4px; }
+  .hist-main > :nth-child(1) { grid-area: mark; }
+  .hist-who { grid-area: who; overflow: hidden; text-overflow: ellipsis; }
+  .hist-verb { display: none; }
+  .hist-text { grid-area: text; }
+  .hist-time { grid-area: time; }
+  .hist-tags { grid-area: tags; justify-content: flex-start; }
+}

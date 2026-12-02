@@ -7,6 +7,7 @@ import { renderBrain } from './brain.js';
 import { renderConnect } from './connect.js';
 import { renderDevice } from './device.js';
 import { renderMore } from './more.js';
+import { renderHistory } from './history.js';
 import { renderSkills } from './skills.js';
 import { renderRoutines } from './routines.js';
 import { renderReviewNew } from './handover.js';
@@ -123,7 +124,7 @@ async function render() {
     return;
   }
   // Skills and Routines live under the Brain tab (sidebar rows below the topics).
-  const tab = ['brain', 'connect', 'more'].includes(screen) ? screen : 'brain';
+  const tab = ['brain', 'connect', 'history', 'more'].includes(screen) ? screen : 'brain';
   // #/review-new: a new agent's handover, reviewed (spec 7.4).
   const section = ['skills', 'routines', 'review-new'].includes(screen) ? screen : null;
   for (const a of topbar.querySelectorAll('.tab')) {
@@ -134,7 +135,7 @@ async function render() {
   topbar.hidden = false;
   document.body.dataset.screen = tab;
   const view = section === 'skills' ? renderSkills : section === 'routines' ? renderRoutines : section === 'review-new' ? renderReviewNew
-    : { brain: renderBrain, connect: renderConnect, more: renderMore }[tab];
+    : { brain: renderBrain, connect: renderConnect, history: renderHistory, more: renderMore }[tab];
   const done = await runView({
     token, host: main, root: h('div', { class: 'view-root' }), view, ctx: { rest, screen, session, account },
     onError: (e, root) => {

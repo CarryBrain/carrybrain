@@ -481,6 +481,13 @@ ALTER TABLE fact_sources ADD COLUMN helper TEXT;
 CREATE INDEX events_helper_at ON events(at) WHERE helper IS NOT NULL;
 `,
   },
+  {
+    // History (spec 7.10): the day's reads are counted by action and time, without scanning every event.
+    name: '010_history.sql',
+    sql: `
+CREATE INDEX events_action_at ON events(action, at);
+`,
+  },
 ];
 
 /**

@@ -537,6 +537,10 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
     }
 
     // The Brain page's Live card (spec 7.2): recent reads and saves, from the events log.
+    if (path === '/history' && method === 'GET') {
+      const q = url.searchParams;
+      return json(200, brain.history({ before: Number(q.get('before')) || undefined, agent: q.get('agent') ?? undefined, q: q.get('q') ?? undefined, tzOffset: Number(q.get('tz_offset') ?? '') }));
+    }
     if (path === '/activity' && method === 'GET') return json(200, brain.activity({ limit: Number(url.searchParams.get('limit') ?? '') || undefined }));
 
     // Handoffs (the In progress card)

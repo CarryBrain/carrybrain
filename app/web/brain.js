@@ -794,7 +794,7 @@ function closeDrawer() {
   if (lastTrigger?.isConnected) lastTrigger.focus();
 }
 
-async function openDetail(root, id, trigger, reload) {
+export async function openDetail(root, id, trigger, reload) {
   if (trigger) lastTrigger = trigger;
   // A div, not <aside>: a dialog is not a landmark. aria-label names it while the title is still loading.
   const panel = h('div', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Fact details', 'aria-labelledby': 'detail-title' });

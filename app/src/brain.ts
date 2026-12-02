@@ -9,6 +9,7 @@ import {
 } from './rules.js';
 import { SkillBook, type SkillImportVerdict, type SkillSaveResult } from './skills.js';
 import { RoutineBook } from './routines.js';
+import { history as historyPage, type HistoryOpts, type HistoryPage } from './history.js';
 import { TOOLS } from './toolnames.js';
 import { JEV_THRESHOLDS, RulesJudge, type FactRef, type Judge, type JudgeInput, type Verdict } from './judge.js';
 import {
@@ -567,6 +568,11 @@ export class Brain {
    * A save shows its text only while the fact is live or was replaced; a held one says it waits, others say nothing.
    * Revoked agents keep their history here (and can't add to it).
    */
+  /** History (spec 7.10): changes, newest first, a page at a time, with reads counted per day. */
+  history(opts: HistoryOpts = {}): HistoryPage {
+    return historyPage(this.db, opts);
+  }
+
   activity(opts: { limit?: number } = {}): { events: ActivityEvent[] } {
     const limit = Math.min(Math.max(Math.floor(Number(opts.limit) || ACTIVITY_DEFAULT), 1), ACTIVITY_MAX);
     const rows = this.db.prepare(`

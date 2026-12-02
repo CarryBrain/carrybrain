@@ -150,6 +150,9 @@ export const api = {
     return request('GET', `/agents${qs({ today_since: midnight.toISOString() })}`);
   },
 
+  /** History (spec 7.10): changes, newest first, 50 a page (before = the last page's next). */
+  history: ({ before, agent, q } = {}) => request('GET', `/history${qs({ before, agent, q, tz_offset: new Date().getTimezoneOffset() })}`),
+
   /** Recent agent reads and saves, newest first, for the Brain page's Live card. An older server has none. */
   activity: () => request('GET', '/activity').catch((e) => {
     if (e.status === 404) return { events: [] };
