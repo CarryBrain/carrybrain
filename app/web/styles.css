@@ -1860,3 +1860,4 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
   .hist-time { grid-area: time; }
   .hist-tags { grid-area: tags; justify-content: flex-start; }
 }
+.conn-helpers { margin-top: 24px; }

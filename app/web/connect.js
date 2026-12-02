@@ -279,6 +279,10 @@ async function renderAgent(main, row) {
         : s.state === 'off'
           ? h('a', { class: 'btn btn-main', href: `#/connect/new/${row.kind}` }, `Connect ${row.name}`)
           : h('div', {}, h('p', { class: 'conn-step' }, 'Start a chat with this, so it reads your brain first'), command(data.read_prompt, 'Prompt'),
+            data.helper_rule ? h('div', { class: 'conn-helpers' },
+              h('p', { class: 'conn-step' }, `Using several ${row.name} agents?`),
+              h('p', { class: 'muted' }, `Send this to your main ${row.name} chat. It gives its other agents the connector and a rule, so each one reads your brain, saves what it learns, and shows by name in History.`),
+              command(helperMessage(data.helper_rule), 'Message')) : null,
             h('p', { class: 'fineprint conn-note' }, h('a', { href: `#/connect/new/${row.kind}` }, `Connect another ${row.name}`)))].filter(Boolean));
       return;
     }
@@ -410,6 +414,12 @@ export function helpersLine(a) {
 export function helperText(x) {
   if (!x.saves_7d) return `reads only · seen ${ago(x.last_at)}`;
   return `${plural(x.saves_7d, 'save')} · last ${ago(x.last_save_at ?? x.last_at)}`;
+}
+
+/** Spec 7.9: what to send an agent already connected, so its other agents (helpers) use CarryBrain too. */
+export function helperMessage(rule) {
+  return 'Set up CarryBrain for your other agents too (sub-agents, scheduled agents, teammates): give each one the CarryBrain ' +
+    `connector you already use, and add this to its own instructions, with its own name: "${rule}" Then tell me which of your agents now use CarryBrain.`;
 }
 
 /** One activity line per card (spec 6.20), by priority: handoff left > handoff picked up > not reading > today's counts. */
