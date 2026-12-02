@@ -1586,7 +1586,7 @@ body:has(.ho-foot) .toast-wrap { bottom: 96px; }
 .portrait-marks .mark { width: 40px; height: 40px; border-radius: 50%; background: #1F1F1F; border-color: #2C2C2C; }
 .portrait-share { color: var(--muted); font-size: 16px; }
 .portrait-text {
-  font-family: var(--font-display); font-weight: 500; font-size: 32px; line-height: 1.28; letter-spacing: -0.018em;
+  font-family: var(--font-display); font-weight: 500; font-size: 22px; line-height: 1.45; letter-spacing: -0.01em;
   color: var(--ink); max-width: 34em; text-wrap: pretty; overflow-wrap: anywhere;
 }
 .portrait-meta { margin-top: 18px; color: var(--muted); font-size: 15.5px; }
@@ -1599,7 +1599,7 @@ body:has(.ho-foot) .toast-wrap { bottom: 96px; }
 .portrait-prompt q { color: var(--ink); font-weight: 600; }
 .portrait-write { color: var(--orange); text-decoration-color: rgba(255, 122, 47, .5); }
 .portrait-label { display: flex; flex-direction: column; gap: 10px; font-weight: 700; font-size: 16px; }
-.portrait-editor { font-family: var(--font-display); font-size: 22px; line-height: 1.35; min-height: 140px; }
+.portrait-editor { font-family: var(--font-display); font-size: 18px; line-height: 1.45; min-height: 140px; }
 .portrait-edit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
 .portrait-count { margin-left: auto; font-variant-numeric: tabular-nums; }
 
@@ -1781,7 +1781,7 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
   .portrait-marks { gap: 6px; padding-right: 12px; }
   .portrait-marks .mark { width: 32px; height: 32px; }
   .portrait-share { font-size: 14px; }
-  .portrait-text { font-size: 22px; line-height: 1.32; }
+  .portrait-text { font-size: 18px; line-height: 1.45; }
   .portrait-meta { margin-top: 14px; font-size: 14px; }
   .portrait-empty { font-size: 16px; }
   /* Tiles scroll sideways inside the page's gutter (never the page) */

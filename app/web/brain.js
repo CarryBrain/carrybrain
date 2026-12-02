@@ -499,7 +499,7 @@ function portraitCard(portrait, agentsRes, reload) {
   };
   const marks = () => (active.length ? h('div', { class: 'portrait-agents' },
     h('span', { class: 'portrait-marks', 'aria-hidden': 'true' }, active.slice(0, 5).map((a) => mark(a.kind, a.name, 'md'))),
-    h('span', { class: 'portrait-share' }, `${plural(active.length, 'agent')} share this`)) : null);
+    h('span', { class: 'portrait-share' }, `${plural(active.length, 'agent')} ${active.length === 1 ? 'shares' : 'share'} this`)) : null);
   const show = () => {
     card.className = `portrait${portrait ? '' : ' is-empty'}`;
     if (!portrait) {
