@@ -238,7 +238,7 @@ describe('agents over MCP', () => {
     const secret = await call(A, 'save', { text: 'AWS key AKIAIOSFODNN7EXAMPLE', topic: 'stack', source_kind: 'agent' });
     expect(secret.status).toBe('refused');
     const web = await call(A, 'save', { text: 'The pricing page says plans start at 9 dollars', topic: 'clients', source_kind: 'web' });
-    expect(web.status).toBe('held');
+    expect(web.status).toBe('saved'); // round 18: a page's plain fact goes live, its source kept
     const noKind = await call(A, 'save', { text: 'Standups are at 9:30', topic: 'team' });
     expect(noKind.status).toBe('saved'); // source_kind defaults to agent
     const asUser = await call(A, 'save', { text: 'Invoices go out on the first Monday', topic: 'billing', source_kind: 'user' });
@@ -266,7 +266,7 @@ describe('agents over MCP', () => {
     await B.close();
 
     const brainView = (await api(cookie, 'GET', '/brain')).body;
-    expect(brainView.needs_a_look).toBe(4); // planted, web, B's change, held handoff
+    expect(brainView.needs_a_look).toBe(3); // planted, B's change, held handoff (the web fact went live)
     const invoices = brainView.facts.find((f: any) => f.text === 'Invoices go out on the first Monday');
     expect(invoices.source.source_kind).toBe('agent'); // an agent can't claim source_kind user
     const handoffs = (await api(cookie, 'GET', '/handoffs')).body;

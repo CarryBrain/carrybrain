@@ -972,6 +972,11 @@ export class Brain {
         target.kind === 'decision' ? 'is a recorded decision' : null,
       ].filter(Boolean);
       if (why.length) { reasons.push(`Would change "${target.text}", which ${why.join(' and ')}.`); conflict = true; }
+      // Round 18: a page or a tool result (an email) may add a fact, but changing one the brain already knows waits.
+      else if (input.source_kind === 'web' || input.source_kind === 'tool_output') {
+        reasons.push(`Would change "${target.text}" with text from ${input.source_kind === 'web' ? 'a web page' : 'a tool result'}.`);
+        conflict = true;
+      }
     }
     // The badge: an order to agents outranks a conflict, which outranks where the text came from.
     const own = reasons.filter((r) => !SOURCE_HOLD.test(r) && !/^(Would change|Disagrees with)/.test(r));

@@ -22,7 +22,7 @@ export const TOPIC_PAGE = 50;
 /** The portrait's limit (MAX_PORTRAIT_CHARS on the server). */
 export const PORTRAIT_MAX = 600;
 /** What the empty portrait card offers to copy into any agent. */
-export const PORTRAIT_PROMPT = 'Write my CarryBrain portrait: 2 to 4 sentences on who I am and how I work.';
+export const PORTRAIT_PROMPT = 'Write my CarryBrain portrait: 2 to 4 sentences on who I am and how I work. Then save it as my portrait in CarryBrain.';
 
 /** Areas worth a faint "Nothing yet" bubble when the brain has nothing there, in this order. */
 const SUGGESTED = [['clients', 'Clients'], ['goals', 'Goals'], ['projects', 'Projects'], ['stack', 'Stack'], ['style', 'Style'], ['about me', 'Who you are'], ['people', 'People'], ['rules', 'Rules']];

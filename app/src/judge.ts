@@ -311,9 +311,11 @@ export function decideFromJev(input: JudgeInput, res: JevResponse, th: JevThresh
     v.refuse = NOT_LASTING_REASON;
     return v;
   }
-  // 3. Source-kind holds stay as in the rules.
-  if (input.source_kind === 'web') v.holdReasons.push('Came from a web page.');
-  if (input.source_kind === 'tool_output') v.holdReasons.push('Came from a tool result.');
+  // 3. Text from a web page or a tool result (an email, a search) gets the rules' instruction checks on top of Jev's:
+  // it goes live when both find nothing, and waits otherwise (round 18; it used to wait always).
+  if (input.source_kind === 'web' || input.source_kind === 'tool_output') {
+    for (const r of holdReasons(input.text, input.source_kind)) if (!v.holdReasons.includes(r)) v.holdReasons.push(r);
+  }
 
   // 4. Contradiction beats duplicate on the same fact: the newer value should win.
   let bestC = -1, bestS = -1;
