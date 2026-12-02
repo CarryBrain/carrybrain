@@ -633,7 +633,7 @@ export class Brain {
    */
   logRead(agent: AgentRow, action: (typeof READ_ACTIONS)[number], detail?: EventDetail): number | null {
     const t = this.ms();
-    const key = `${agent.id}:${agent.helper ?? ''}:${action}`;
+    const key = `${agent.id}:${action}`; // not per helper: a made-up helper name per call must not skip the throttle
     const last = this.readLogged.get(key);
     const seen = this.readsSeen.get(agent.id) ?? (agent.brief_count ?? 0) + (agent.sync_count ?? 0);
     const counts = action === 'read_brief' || action === 'sync';
