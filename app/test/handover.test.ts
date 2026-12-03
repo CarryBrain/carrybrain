@@ -186,6 +186,10 @@ describe('web helpers', () => {
     expect(todoText(0, ho)).toBe('Grok Bot handed over 38 things');
     expect(todoText(0, { agent: { name: 'Codex' }, count: 1 })).toBe('Codex handed over 1 thing');
     expect(todoText(0, null)).toBe('');
+    // Two days on, the handover is no longer news: the line is only what waits.
+    const old = { agent: { name: 'Grok Bot' }, count: 40, at: '2026-11-29T10:00:00Z' };
+    expect(todoText(9, old, Date.parse('2026-12-02T10:00:00Z'))).toBe('9 need a look');
+    expect(todoText(9, old, Date.parse('2026-11-30T10:00:00Z'))).toBe('9 need a look · Grok Bot handed over 40 things');
   });
 
   it('the banner and review lines, sections, progress, mostly-from and the sidebar count', () => {

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Tenancy } from '../src/tenancy.js';
 import { Brain, type AgentRow } from '../src/brain.js';
 import { openDb } from '../src/db.js';
-import { detectExpiry, findDates } from '../src/freshness.js';
+import { detectExpiry, findDates, isLogEntry, logEntryExpiry } from '../src/freshness.js';
 import { JevJudge, decideFromJev, type JevResponse, type JudgeInput } from '../src/judge.js';
 import { normalize } from '../src/rules.js';
 
@@ -181,5 +181,32 @@ describe('migration', () => {
     db.close();
     // Running the migrations again is a no-op.
     openDb(file, 'brain').close();
+  });
+});
+
+describe('log entries (round 18)', () => {
+  const now = new Date('2026-12-02T15:00:00Z');
+  it('reads a diary line as one', () => {
+    for (const t of [
+      'Wed 2 Dec 2026 (Jungle Day 28, Ship or Die day 17): Thomas posted 2 originals',
+      'On 1-2 Dec 2026 Thomas paid Fly.io $6.83',
+      '2026-11-30: shipped the History tab',
+      'Today Thomas posted one X draft',
+      'Yesterday the deploy failed twice',
+      'Dec 1: three DMs sent',
+    ]) expect(isLogEntry(t, now), t).toBe(true);
+  });
+  it('leaves lasting facts and old or future dates alone', () => {
+    for (const t of [
+      'Canva Pro renews yearly on 5 Dec',
+      'Thomas lives in Costa Rica',
+      '12 Nov 2026: chose D1 over Postgres',
+      'Launch is on 15 Dec',
+      'Every Monday the Globex standup is at 9:15',
+      'The beta opened 29 Nov 2026',
+    ]) expect(isLogEntry(t, now), t).toBe(false);
+  });
+  it('a log entry expires a month after it is saved', () => {
+    expect(logEntryExpiry(now)).toBe('2027-01-01T15:00:00.000Z');
   });
 });

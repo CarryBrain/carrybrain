@@ -16,6 +16,8 @@ export const DAY_MS = 86_400_000;
 export const OLD_AFTER_DAYS = 90;
 /** At most one "Still true?" item per this many days. */
 export const STALE_REVIEW_EVERY_DAYS = 7;
+/** A diary-style entry an agent saves ("Wed 2 Dec: Thomas posted 2 originals") expires this many days later (round 18). */
+export const LOG_ENTRY_TTL_DAYS = 30;
 /** Handoffs expire this many days after they were written. */
 export const HANDOFF_TTL_DAYS = 7;
 
@@ -117,4 +119,38 @@ export function dayMonth(iso: string, timeZone = 'UTC'): string {
   const parts = new Intl.DateTimeFormat('en', { timeZone, day: 'numeric', month: 'numeric' }).formatToParts(t);
   const n = (type: string) => Number(parts.find((p) => p.type === type)?.value);
   return `${n('day')} ${MONTH_NAMES[n('month') - 1]}`;
+}
+
+// ---------------------------------------------------------------- log entries (round 18)
+
+const LOG_START = /^\s*(?:\(?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?/i;
+const LOG_WORD = /^\s*(?:today|tonight|this (?:morning|afternoon|evening|week)|yesterday|last night)\b/i;
+
+/**
+ * True when the text reads like a diary line, not a lasting fact: it opens with today's or a recent date (at most 7
+ * days back, "Wed 2 Dec 2026: …", "2026-12-02 …", "On 1-2 Dec 2026 …") or with "today", "this morning", "yesterday".
+ * Recurring wording never counts ("every Monday…").
+ */
+export function isLogEntry(text: string, now: Date): boolean {
+  if (RECURRING.test(text)) return false;
+  if (LOG_WORD.test(text)) return true;
+  const rest = text.replace(LOG_START, '').replace(/^on\s+/i, '').replace(/^(\d{1,2})\s*[-–]\s*(?=\d{1,2}\s)/, '');
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  for (const { re, parts } of DATE_PATTERNS) {
+    re.lastIndex = 0;
+    const m = re.exec(rest);
+    if (!m || m.index > 0) continue;
+    const p = parts(m);
+    if (p.m < 0 || p.m > 11 || p.d < 1 || p.d > 31) continue;
+    let t = Date.UTC(p.y ?? now.getUTCFullYear(), p.m, p.d);
+    // A year-less date in early January can mean last December.
+    if (p.y === undefined && t > today + DAY_MS) t = Date.UTC(now.getUTCFullYear() - 1, p.m, p.d);
+    return t <= today + DAY_MS && t >= today - 7 * DAY_MS;
+  }
+  return false;
+}
+
+/** expires_at for a log entry saved now: LOG_ENTRY_TTL_DAYS later. */
+export function logEntryExpiry(now: Date): string {
+  return new Date(now.getTime() + LOG_ENTRY_TTL_DAYS * DAY_MS).toISOString();
 }

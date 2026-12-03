@@ -13,7 +13,7 @@ import { history as historyPage, type HistoryOpts, type HistoryPage } from './hi
 import { TOOLS } from './toolnames.js';
 import { JEV_THRESHOLDS, RulesJudge, type FactRef, type Judge, type JudgeInput, type Verdict } from './judge.js';
 import {
-  DAY_MS, HANDOFF_TTL_DAYS, OLD_AFTER_DAYS, STALE_REVIEW_EVERY_DAYS, dayMonth, detectExpiry, monthYear, relTime, validTimeZone,
+  DAY_MS, HANDOFF_TTL_DAYS, OLD_AFTER_DAYS, STALE_REVIEW_EVERY_DAYS, dayMonth, detectExpiry, isLogEntry, logEntryExpiry, monthYear, relTime, validTimeZone,
 } from './freshness.js';
 import { BRIEF_CLOSING } from './briefclose.js';
 
@@ -697,7 +697,10 @@ export class Brain {
       }
     }
     const at = this.now();
-    const expires = (f.action ?? 'save') === 'save' ? detectExpiry(f.text, this.clock(), f.dated, JEV_THRESHOLDS) : null;
+    const saving = (f.action ?? 'save') === 'save';
+    // Round 18: an agent's diary line ("Wed 2 Dec: posted 2 originals") is kept a month, then expires like a dated fact.
+    const logLine = saving && f.agentId !== null && f.kind !== 'user' && (f.factKind ?? 'fact') === 'fact' && isLogEntry(f.text, this.clock());
+    const expires = saving ? detectExpiry(f.text, this.clock(), f.dated, JEV_THRESHOLDS) ?? (logLine ? logEntryExpiry(this.clock()) : null) : null;
     const id = Number(this.db.prepare(`
       INSERT INTO facts (text, norm, topic, pinned, status, action, source_agent_id, source_kind, source_excerpt, replaces_id, flag_reason, created_at, last_confirmed_at, expires_at, kind, why, project)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(

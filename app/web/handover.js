@@ -44,6 +44,9 @@ export function splitFacts(text) {
   return clean.map(tidy);
 }
 
+/** How long "Grok Bot handed over 30 things" stays in the Brain page's to-do line. */
+export const HANDOVER_NEWS_MS = 2 * 86_400_000;
+
 /** "Grok Bot handed over 30 things" */
 export const handoverLine = (ho) => `${ho.agent.name} handed over ${plural(ho.count, 'thing')}`;
 
@@ -51,10 +54,12 @@ export const handoverLine = (ho) => `${ho.agent.name} handed over ${plural(ho.co
  * The Brain page's to-do line (round 15), each part only when it applies: "1 needs a look · Grok Bot handed over 38
  * things", "3 need a look", "Grok Bot handed over 38 things", or '' (no line at all).
  */
-export function todoText(count, ho) {
+export function todoText(count, ho, now = Date.now()) {
   const parts = [];
   if (count > 0) parts.push(`${count} ${count === 1 ? 'needs' : 'need'} a look`);
-  if (ho) parts.push(handoverLine(ho));
+  // Round 18: the handover is news for a day or two (its facts are live already); after that the line is only what
+  // waits. The to-do panel still lists it with Review them and Keep all.
+  if (ho && !(now - Date.parse(ho.at) >= HANDOVER_NEWS_MS)) parts.push(handoverLine(ho));
   return parts.join(' · ');
 }
 
