@@ -100,6 +100,7 @@ export async function renderBrain(main, { rest, screen }) {
   const progress = h('div', { class: 'progress-slot' });
   const portraitSlot = h('div', { class: 'portrait-slot' });
   const tilesSlot = h('div', { class: 'tiles-slot' });
+  const mergeSlot = h('div', { class: 'merge-slot' });
   const budgetSlot = h('div', { class: 'budget-slot' });
   const toggleSlot = h('div', { class: 'view-toggle-slot' });
   const titleText = kind === 'decision' ? 'Decisions' : kind === 'lesson' ? 'Lessons' : topic ? areaLabel(topic) : DOC_TITLE;
@@ -123,6 +124,7 @@ export async function renderBrain(main, { rest, screen }) {
       progress,
       portraitSlot,
       tilesSlot,
+      mergeSlot,
       h('div', { class: 'brain-head' },
         h('div', { class: 'brain-head-text' }, title, subtitle, liveSlot),
         h('div', { class: 'brain-tools' }, toggleSlot, searchBox)),
@@ -224,10 +226,12 @@ export async function renderBrain(main, { rest, screen }) {
       todoSlot.replaceChildren();
       portraitSlot.replaceChildren();
       tilesSlot.replaceChildren();
+      mergeSlot.replaceChildren();
       toggleSlot.replaceChildren();
       budgetSlot.replaceChildren();
       const count = current.page?.count ?? current.facts.length;
-      subtitle.textContent = `${plural(count, kind ? kindLabel(kind).toLowerCase() : 'fact')} · most important first`;
+      subtitle.replaceChildren(`${plural(count, kind ? kindLabel(kind).toLowerCase() : 'fact')} · most important first`,
+        topic && !kind && count ? moveTopicControl(topic, current) : '');
       if (state.q && found) paintList(list, { ...current, facts: found }, topic, openFact, loadMore);
       else paintTopicPage(list, current, { open: openFact, reload, loadMore, kind });
       return;
@@ -240,6 +244,7 @@ export async function renderBrain(main, { rest, screen }) {
     });
     portraitSlot.replaceChildren(portraitCard(current.portrait ?? null, agents, reload));
     tilesSlot.replaceChildren(tilesRow(current, () => setView('map')));
+    paintMergeSuggestion(mergeSlot, reload);
     toggleSlot.replaceChildren(viewToggle(view, setView));
     searchBox.hidden = view === 'map' && !state.q;
     if (state.q && found) {
@@ -560,6 +565,70 @@ function portraitCard(portrait, agentsRes, reload) {
   };
   show();
   return card;
+}
+
+// ---------------------------------------------------------------- topics that look like one (round 18, pick A + B)
+
+/** "These look like one topic: brand-x, x outreach, x specialist (32 facts) · Merge into [x outreach] · Merge · Not now". */
+async function paintMergeSuggestion(slot, reload) {
+  let s;
+  try { ({ suggestion: s } = await api.topicSuggestion()); } catch { s = null; }
+  if (!s) { slot.replaceChildren(); return; }
+  const input = h('input', { type: 'text', class: 'merge-input', value: s.into, maxlength: 60, 'aria-label': 'Merge into topic' });
+  const merge = h('button', {
+    type: 'button', class: 'btn btn-main btn-sm',
+    onclick: async () => {
+      const to = input.value.trim();
+      if (!to) { input.focus(); return; }
+      merge.disabled = true;
+      try {
+        const events = [];
+        for (const t of s.topics) if (t.topic !== to.toLowerCase()) events.push((await api.moveTopic(t.topic, to)).event_id);
+        toast(`Merged into ${to.toLowerCase()}.`, { undo: async () => { for (const id of [...events].reverse()) await api.undo(id); }, onUndone: reload });
+        await reload();
+      } catch (e) { toast(e.message, { error: true }); merge.disabled = false; }
+    },
+  }, 'Merge');
+  const later = h('button', {
+    type: 'button', class: 'link-btn merge-later',
+    onclick: async () => { slot.replaceChildren(); try { await api.dismissTopicSuggestion(s.key); } catch { /* shows again next time */ } },
+  }, 'Not now');
+  slot.replaceChildren(h('section', { class: 'merge-card', 'aria-label': 'Topics that look like one' },
+    h('span', { class: 'merge-ico', 'aria-hidden': 'true' }, icon('layers', 18)),
+    h('div', { class: 'merge-body' },
+      h('p', { class: 'merge-title' }, 'These look like one topic: ', h('strong', {}, s.topics.map((t) => topicLabel(t.topic)).join(', ')), ` (${plural(s.total, 'fact')})`),
+      h('div', { class: 'merge-form' }, h('label', { class: 'muted merge-label' }, 'Merge into', input), merge, later))));
+}
+
+/** On a topic page: "Move all to…", an inline field (any topic, new or existing) and Move; Undo in the toast. */
+function moveTopicControl(topic, current) {
+  const wrap = h('span', { class: 'move-topic' });
+  const open = h('button', {
+    type: 'button', class: 'link-btn move-topic-open',
+    onclick: () => {
+      const listId = `topics-${Math.random().toString(36).slice(2, 8)}`;
+      const input = h('input', { type: 'text', class: 'merge-input', list: listId, maxlength: 60, placeholder: 'Topic', 'aria-label': 'Move all facts to topic' });
+      const options = h('datalist', { id: listId }, (current.topics ?? []).filter((t) => (t.topic ?? t) !== topic).map((t) => h('option', { value: t.topic ?? t })));
+      const go = h('button', {
+        type: 'button', class: 'btn btn-main btn-sm',
+        onclick: async () => {
+          const to = input.value.trim();
+          if (!to) { input.focus(); return; }
+          go.disabled = true;
+          try {
+            const r = await api.moveTopic(topic, to);
+            toast(`Moved ${plural(r.moved, 'fact')} to ${r.topic}.`, { eventId: r.event_id, onUndone: () => { location.hash = `#/brain/${encodeURIComponent(topic)}`; } });
+            location.hash = `#/brain/${encodeURIComponent(r.topic)}`;
+          } catch (e) { toast(e.message, { error: true }); go.disabled = false; }
+        },
+      }, 'Move');
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); if (e.key === 'Escape') wrap.replaceChildren('\u00a0· ', open); });
+      wrap.replaceChildren(h('span', { class: 'move-topic-form' }, '\u00a0· Move all to', input, options, go));
+      input.focus();
+    },
+  }, 'Move all to…');
+  wrap.replaceChildren('\u00a0· ', open);
+  return wrap;
 }
 
 // ---------------------------------------------------------------- area tiles (round 16, pick A)

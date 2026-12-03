@@ -76,3 +76,15 @@ describe('the wording', () => {
     expect(chatSetup('Grok Bot', 'https://x/mcp', 'tok')).toContain(helperRule());
   });
 });
+
+describe('first run (round 18)', () => {
+  it('a new agent lists its first saves, oldest first', async () => {
+    const agent = grok;
+    expect(brain.listAgents().find((a) => a.id === agent.id)?.first_run).toEqual({ first_save_at: null, saves: [] });
+    await brain.save(agent, { text: 'Prefers pnpm over npm', topic: 'stack' });
+    await brain.save(agent, { text: 'Works in TypeScript', topic: 'stack' });
+    const fr = brain.listAgents().find((a) => a.id === agent.id)?.first_run;
+    expect(fr?.saves.map((s) => s.text)).toEqual(['Prefers pnpm over npm', 'Works in TypeScript']);
+    expect(fr?.first_save_at).toBeTruthy();
+  });
+});

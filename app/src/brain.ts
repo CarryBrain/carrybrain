@@ -11,6 +11,7 @@ import { SkillBook, type SkillImportVerdict, type SkillSaveResult } from './skil
 import { RoutineBook } from './routines.js';
 import { history as historyPage, type HistoryOpts, type HistoryPage } from './history.js';
 import { TOOLS } from './toolnames.js';
+import { suggestMerge, type TopicSuggestion } from './topics.js';
 import { JEV_THRESHOLDS, RulesJudge, type FactRef, type Judge, type JudgeInput, type Verdict } from './judge.js';
 import {
   DAY_MS, HANDOFF_TTL_DAYS, OLD_AFTER_DAYS, STALE_REVIEW_EVERY_DAYS, dayMonth, detectExpiry, isLogEntry, logEntryExpiry, monthYear, relTime, validTimeZone,
@@ -52,6 +53,8 @@ export const BRIEF_SCAN_LIMIT = 400;
 export const EVENT_RETENTION_DAYS = 30;
 /** Connect lists at most this many helpers per agent. */
 export const MAX_HELPERS_SHOWN = 30;
+/** Round 18: the Connect page's first-run checklist shows for agents connected this recently. */
+export const FIRST_RUN_DAYS = 3;
 /** A helper's name: what an agent calls itself when several share one key (spec 7.9). */
 export const MAX_HELPER_CHARS = 40;
 
@@ -161,6 +164,11 @@ export interface AgentSummary {
   /** Migration 006: the carrybrain login key (1), and for a key carrybrain install made, the login key's id. */
   can_mint?: number; parent_id?: number | null;
   activity: { kind: 'handoff_left' | 'handoff_picked_up' | 'not_reading' | 'counts' | 'quiet'; days?: number };
+  /**
+   * Round 18, first run: for an agent connected in the last FIRST_RUN_DAYS, its first saves (up to 3, oldest first,
+   * live or waiting) and when the first one landed. The Connect page's checklist ticks off from these.
+   */
+  first_run?: { first_save_at: string | null; saves: Array<{ text: string; status: string }> };
 }
 
 /** One line of the Live card (Brain.activity). */
@@ -258,6 +266,8 @@ export interface EventDetail {
   handoff?: { id: number; from: HandoffStatus; to: HandoffStatus; replaced?: { id: number; from: HandoffStatus } };
   /** A bulk review (round 14): the events of each item's own action, undone together by one Undo. */
   events?: number[];
+  /** Round 18: every fact moved from one topic to another, for undo. */
+  topic_move?: { from: string; to: string; ids: number[] };
 }
 
 export { HttpError };
@@ -564,7 +574,15 @@ export class Brain {
         : !r.revoked_at && readBase && this.ms() - Date.parse(readBase) > 2 * DAY ? { kind: 'not_reading', days: idleDays }
         : r.reads_today || r.learned_today ? { kind: 'counts' }
         : { kind: 'quiet' };
-      return { ...r, active: !r.revoked_at && !!r.last_seen_at && Date.parse(r.last_seen_at) >= activeSince, activity, helpers: helpers.get(r.id) ?? [] } as AgentSummary;
+      // Round 18: a new agent's first saves, from the events log (indexed by agent), never a scan of the facts.
+      const fresh = !r.revoked_at && this.ms() - Date.parse(r.created_at) < FIRST_RUN_DAYS * DAY;
+      const first_run = fresh ? (() => {
+        const saves = this.db.prepare(`SELECT f.text, f.status, e.at FROM events e INDEXED BY events_agent_action_at JOIN facts f ON f.id = e.fact_id
+          WHERE e.agent_id = ? AND e.action = 'save' AND e.fact_id IS NOT NULL AND f.status IN ('live','held','replaced') ORDER BY e.at, e.id LIMIT 3`)
+          .all(r.id) as Array<{ text: string; status: string; at: string }>;
+        return { first_save_at: saves[0]?.at ?? null, saves: saves.map(({ text, status }) => ({ text, status })) };
+      })() : undefined;
+      return { ...r, active: !r.revoked_at && !!r.last_seen_at && Date.parse(r.last_seen_at) >= activeSince, activity, helpers: helpers.get(r.id) ?? [], ...(first_run ? { first_run } : {}) } as AgentSummary;
     });
   }
 
@@ -2754,7 +2772,7 @@ export class Brain {
       })();
     }
     const handoffUndoable = ['handoff_done', 'handoff_reopen', 'handoff_approve', 'handoff_dismiss'].includes(ev.action);
-    if (!detail.changes && !detail.pin && !detail.source_id && !detail.source_ids && !detail.confirmed && !(detail.handoff && handoffUndoable) && !detail.skills && !detail.routines && !detail.focus && !detail.portrait) {
+    if (!detail.changes && !detail.pin && !detail.source_id && !detail.source_ids && !detail.confirmed && !(detail.handoff && handoffUndoable) && !detail.skills && !detail.routines && !detail.focus && !detail.portrait && !detail.topic_move) {
       throw new HttpError(400, `A ${ev.action} event can't be undone.`);
     }
     return this.db.transaction(() => {
@@ -2777,6 +2795,10 @@ export class Brain {
       if (detail.focus) this.undoFocus(detail.focus, focusUndo);
       const portraitUndo: LineChanges = [];
       if (detail.portrait) this.undoLine('portrait', detail.portrait, portraitUndo);
+      if (detail.topic_move) {
+        const { from, to, ids } = detail.topic_move;
+        this.db.prepare('UPDATE facts SET topic = ? WHERE id IN (SELECT value FROM json_each(?)) AND topic = ?').run(from, JSON.stringify(ids), to);
+      }
       this.db.prepare('UPDATE events SET undone_at = ? WHERE id = ?').run(this.now(), ev.id);
       const undoId = this.logEvent(null, 'undo', ev.fact_id, {
         changes: undoChanges, reason: `undo of event ${ev.id}`,
@@ -2785,6 +2807,41 @@ export class Brain {
       });
       return { ok: true, undone_event_id: ev.id, event_id: undoId, fact: ev.fact_id ? this.factView(ev.fact_id) : null };
     })();
+  }
+
+  // ---------------------------------------------------------------- topics (round 18)
+
+  /** Every fact of one topic (all its versions) moves to another, new or existing. One Undo puts them back. */
+  moveTopic(fromRaw: unknown, toRaw: unknown) {
+    if (!String(fromRaw ?? '').trim() || !String(toRaw ?? '').trim()) throw new HttpError(400, 'Pass the topic to move and where to.');
+    const from = cleanTopic(String(fromRaw)), to = cleanTopic(String(toRaw));
+    if (from === to) throw new HttpError(400, 'Pick a different topic.');
+    return this.db.transaction(() => {
+      const ids = this.db.prepare('SELECT id FROM facts WHERE topic = ?').pluck().all(from) as number[];
+      if (!ids.length) throw new HttpError(404, `There are no facts in "${from}".`);
+      const live = this.topicCounts().find((r) => r.topic === from)?.count ?? 0;
+      this.db.prepare('UPDATE facts SET topic = ? WHERE topic = ?').run(to, from);
+      const eventId = this.logEvent(null, 'topic_move', null, { topic_move: { from, to, ids }, count: live });
+      return { ok: true, moved: live, topic: to, event_id: eventId };
+    })();
+  }
+
+  /** The one merge of look-alike topics worth suggesting now, or null (round 18, pick A). */
+  topicSuggestion(): { suggestion: TopicSuggestion | null } {
+    return { suggestion: suggestMerge(this.topicCounts(), this.dismissedTopicMerges()) };
+  }
+
+  /** "Not now": this group isn't suggested again (the newest 100 are remembered). */
+  dismissTopicSuggestion(key: unknown) {
+    const k = String(key ?? '').slice(0, 2000);
+    if (!k) throw new HttpError(400, 'Pass the suggestion key.');
+    const list = [k, ...this.dismissedTopicMerges().filter((x) => x !== k)].slice(0, 100);
+    this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('topic_merge_dismissed', JSON.stringify(list));
+    return { ok: true };
+  }
+
+  private dismissedTopicMerges(): string[] {
+    try { const v = JSON.parse(this.getSettings().topic_merge_dismissed ?? '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; }
   }
 
   // ---------------------------------------------------------------- export and settings

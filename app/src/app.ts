@@ -541,6 +541,10 @@ export function createHandler(cfg: AppConfig, deps: AppDeps): AppHandler {
       const q = url.searchParams;
       return json(200, brain.history({ before: Number(q.get('before')) || undefined, agent: q.get('agent') ?? undefined, q: q.get('q') ?? undefined, tzOffset: Number(q.get('tz_offset') ?? '') }));
     }
+    // Topics (round 18): move every fact of one topic to another; the one look-alike merge worth suggesting.
+    if (path === '/topics/move' && method === 'POST') return json(200, brain.moveTopic(body.from, body.to));
+    if (path === '/topics/suggestion' && method === 'GET') return json(200, brain.topicSuggestion());
+    if (path === '/topics/suggestion/dismiss' && method === 'POST') return json(200, brain.dismissTopicSuggestion(body.key));
     if (path === '/activity' && method === 'GET') return json(200, brain.activity({ limit: Number(url.searchParams.get('limit') ?? '') || undefined }));
 
     // Handoffs (the In progress card)

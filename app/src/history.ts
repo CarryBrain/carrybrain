@@ -17,7 +17,7 @@ export const HISTORY_ACTIONS = [
   'handoff', 'handoff_done', 'handoff_dismiss', 'handoff_reopen', 'handoff_approve',
   'focus_set', 'focus_clear', 'focus_approve', 'focus_dismiss',
   'portrait_set', 'portrait_clear', 'portrait_approve', 'portrait_dismiss',
-  'agent_add', 'agent_revoke',
+  'agent_add', 'agent_revoke', 'topic_move',
 ] as const;
 const READS = ['read_brief', 'sync', 'search'];
 const UNDOABLE_HANDOFF = ['handoff_done', 'handoff_reopen', 'handoff_approve', 'handoff_dismiss'];
@@ -138,6 +138,7 @@ function describe(db: DB, e: EventRow): HistoryRow {
     case 'import': return row(`imported ${n || d.changes?.length || ''}`.trim(), 'many', { text: null });
     case 'agent_add': return row('connected', 'agent', { text: d.reason ?? null });
     case 'agent_revoke': return row('revoked', 'agent', { text: d.reason ?? null });
+    case 'topic_move': return row(`moved ${n === 1 ? '1 fact' : `${n} facts`}`, 'many', { text: d.topic_move ? `${d.topic_move.from} → ${d.topic_move.to}` : null });
   }
   if (e.action.startsWith('review_')) {
     const verb = { review_approve: 'approved', review_dismiss: 'dismissed', review_keep: 'kept', review_remove: 'removed' }[e.action] ?? 'reviewed';
@@ -183,5 +184,5 @@ function undoable(action: string, d: EventDetail): boolean {
   if (action === 'undo' || action.startsWith('agent_')) return false;
   if (d.events) return true;
   return !!(d.changes?.length || d.pin || d.source_id || d.source_ids?.length || d.confirmed || (d.handoff && UNDOABLE_HANDOFF.includes(action))
-    || d.skills?.length || d.routines?.length || d.focus?.length || d.portrait?.length);
+    || d.skills?.length || d.routines?.length || d.focus?.length || d.portrait?.length || !!d.topic_move);
 }

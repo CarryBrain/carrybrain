@@ -1869,3 +1869,39 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
   .hist-tags { grid-area: tags; justify-content: flex-start; }
 }
 .conn-helpers { margin-top: 24px; }
+
+/* Round 18, first run on Connect (pick A, with B's "saved its first things" moment) */
+.first-run-slot:empty { display: none; }
+.first-run-slot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 8px 0 22px; }
+.first-run { padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.first-run.is-done { border-color: rgba(52, 199, 89, .35); }
+.first-run-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.first-run-name { font-weight: 700; font-size: 17px; margin: 0; }
+.first-run-sub { margin: 2px 0 0; font-size: 14px; }
+.first-run-steps { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+.first-run-steps li { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.first-run-tick { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #2FA35A; color: #0B0B0B; flex: none; }
+.first-run-steps .spinner { width: 20px; height: 20px; flex: none; }
+.first-run-saves { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.first-run-saves li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: var(--r-sm, 8px); background: #1E1E1E; font-size: 14.5px; min-width: 0; }
+.first-run-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.first-run.is-done { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+.first-run-line { margin: 0; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; }
+.first-run-link { flex: none; color: var(--orange); font-size: 14px; }
+.first-run-slot { gap: 10px; }
+.first-run-ask { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; border-radius: var(--r-sm, 8px); background: #1E1E1E; font-size: 14.5px; }
+.first-run-ask > span { flex: 1 1 260px; min-width: 0; }
+.first-run-ask q { color: var(--ink); font-weight: 600; }
+
+/* Round 18: topics that look like one (pick A), and Move all to… on a topic page (B) */
+.merge-slot:empty { display: none; }
+.merge-card { display: flex; gap: 14px; align-items: flex-start; margin: 0 0 18px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.merge-ico { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: rgba(255, 122, 47, .12); color: var(--orange); flex: none; }
+.merge-body { min-width: 0; flex: 1; }
+.merge-title { margin: 0 0 8px; font-size: 15px; }
+.merge-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.merge-label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.merge-input { width: 200px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg, #111); color: var(--ink); font: inherit; font-size: 14px; }
+.merge-later { color: var(--muted); font-size: 14px; }
+.move-topic-open { color: var(--muted); }
+.move-topic-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }

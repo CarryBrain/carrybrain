@@ -2,7 +2,7 @@
 // in a real browser (see the QA notes); these cover the text the UI shows.
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module from the web UI
-import { activityLine, agentStatus, isPrivateAddress } from '../web/connect.js';
+import { activityLine, agentStatus, firstRunSteps, isPrivateAddress, showFirstRun } from '../web/connect.js';
 // @ts-expect-error plain JS module from the web UI
 import { bannerInfo, countsText, pointName, pointShort, restoreError, setAsideNote, waitForBrain } from '../web/restore.js';
 // @ts-expect-error plain JS module from the web UI
@@ -307,5 +307,23 @@ describe('isPrivateAddress (a cloud agent is warned before any key is made)', ()
     for (const u of ['https://app.carrybrain.com/mcp', 'https://brain.example.com/mcp', 'http://172.32.0.1/mcp', 'not a url']) {
       expect(isPrivateAddress(u)).toBe(false);
     }
+  });
+});
+
+describe('first run on Connect (round 18)', () => {
+  const now = Date.parse('2026-12-02T12:00:00Z');
+  const base = { id: 1, name: 'Claude Code', kind: 'claude_code', created_at: '2026-12-02T11:50:00Z', learned_count: 0, first_brief_at: null, last_read_at: null };
+  it('shows for a new agent until a day after its first save; never for a login key or an old agent', () => {
+    expect(showFirstRun({ ...base, first_run: { first_save_at: null, saves: [] } }, now)).toBe(true);
+    expect(showFirstRun({ ...base, first_run: { first_save_at: '2026-12-02T11:55:00Z', saves: [{ text: 'x', status: 'live' }] } }, now)).toBe(true);
+    expect(showFirstRun({ ...base, first_run: { first_save_at: '2026-11-30T11:55:00Z', saves: [{ text: 'x', status: 'live' }] } }, now)).toBe(false);
+    expect(showFirstRun({ ...base, can_mint: 1, first_run: { first_save_at: null, saves: [] } }, now)).toBe(false);
+    expect(showFirstRun(base, now)).toBe(false); // no first_run: connected more than 3 days ago
+  });
+  it('ticks off connected, read, saved', () => {
+    expect(firstRunSteps({ ...base, first_run: { first_save_at: null, saves: [] } }).map((s: any) => [s.done, s.text])).toEqual([
+      [true, 'Connected'], [false, 'Waiting for it to read your brain…'], [false, 'Waiting for its first save…']]);
+    const a = { ...base, learned_count: 3, first_brief_at: '2026-12-02T11:51:00Z', first_run: { first_save_at: '2026-12-02T11:52:00Z', saves: [{ text: 'a', status: 'live' }, { text: 'b', status: 'live' }, { text: 'c', status: 'held' }] } };
+    expect(firstRunSteps(a).map((s: any) => [s.done, s.text])).toEqual([[true, 'Connected'], [true, 'Read your brain'], [true, 'Saved its first 3 things']]);
   });
 });

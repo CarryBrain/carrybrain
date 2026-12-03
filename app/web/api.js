@@ -150,6 +150,11 @@ export const api = {
     return request('GET', `/agents${qs({ today_since: midnight.toISOString() })}`);
   },
 
+  /** Round 18: move every fact of one topic to another; the look-alike topics worth merging; "Not now". */
+  moveTopic: (from, to) => request('POST', '/topics/move', { from, to }),
+  topicSuggestion: () => request('GET', '/topics/suggestion'),
+  dismissTopicSuggestion: (key) => request('POST', '/topics/suggestion/dismiss', { key }),
+
   /** History (spec 7.10): changes, newest first, 50 a page (before = the last page's next). */
   history: ({ before, agent, q } = {}) => request('GET', `/history${qs({ before, agent, q, tz_offset: new Date().getTimezoneOffset() })}`),
 

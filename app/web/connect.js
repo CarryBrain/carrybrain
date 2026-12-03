@@ -117,9 +117,11 @@ async function renderList(main) {
   main.replaceChildren(h('div', { class: 'page connect-page' }, loading('Loading your agents…')));
   let data = await api.agents();
   const list = h('ul', { class: 'conn-list', 'aria-label': 'Agents' });
+  const firstRun = h('div', { class: 'first-run-slot' });
 
   function paint() {
     const agents = data.agents;
+    firstRun.replaceChildren(...live(agents).filter(showFirstRun).map(firstRunCard));
     const extra = MORE_ROWS.filter((r) => rowStatus(r, agents, data.hooks).state !== 'off');
     const known = new Set([...ROWS, ...MORE_ROWS].map((r) => r.kind));
     // Agents of other kinds (Other, claude.ai, ChatGPT…): one row each, by name.
@@ -161,6 +163,7 @@ async function renderList(main) {
       step('browser', 1, 'Approve the code in your browser'),
       step('code', 2, 'Connect Claude Code, Codex, Cursor'),
       step('database', 3, 'Bring in what they know')),
+    firstRun,
     list,
     other));
 
@@ -170,6 +173,58 @@ async function renderList(main) {
     try { data = await api.agents(); paint(); } catch { /* keep the last view */ }
   }, 15_000);
   return () => clearInterval(timer);
+}
+
+// ---------------------------------------------------------------- first run (round 18, pick A with B's moment)
+
+/** Ask a new agent this to see a first save land. */
+export const FIRST_SAVE_ASK = 'Remember that I like short, direct answers.';
+
+/** A new agent (connected in the last 3 days, not a computer's login key) until a day after its first save. */
+export function showFirstRun(a, now = Date.now()) {
+  if (!a.first_run || a.revoked_at || a.can_mint) return false;
+  const at = a.first_run.first_save_at;
+  return !at || now - Date.parse(at) < 86_400_000;
+}
+
+/**
+ * The checklist: Connected · Read your brain · Saved its first things. Each step ticks off from the agent list
+ * (refreshed every 15 s); the last one shows what it saved, or what to ask it.
+ */
+export function firstRunSteps(a) {
+  const saves = a.first_run?.saves ?? [];
+  const n = a.learned_count || saves.length;
+  return [
+    { done: true, text: 'Connected', when: a.created_at },
+    { done: !!(a.first_brief_at || a.last_read_at), text: a.first_brief_at || a.last_read_at ? 'Read your brain' : 'Waiting for it to read your brain…', when: a.first_brief_at ?? a.last_read_at },
+    { done: saves.length > 0, text: saves.length ? `Saved its first ${n === 1 ? 'thing' : `${Math.min(n, 99)} things`}` : 'Waiting for its first save…', when: a.first_run?.first_save_at },
+  ];
+}
+
+function firstRunCard(a) {
+  const steps = firstRunSteps(a);
+  const saves = a.first_run?.saves ?? [];
+  // Done: one quiet line ("Claude Code saved its first 6 things: … · See your brain"), so several new agents stay short.
+  if (steps.every((x) => x.done)) {
+    return h('section', { class: 'first-run is-done', 'aria-label': `${a.name}: working` },
+      h('span', { class: 'first-run-tick', 'aria-hidden': 'true' }, icon('check', 14)),
+      mark(a.kind, a.name, 'xs'),
+      h('p', { class: 'first-run-line' }, h('strong', {}, a.name), ` ${steps[2].text.replace(/^Saved/, 'saved')}: `,
+        h('span', { class: 'muted' }, saves.map((f) => f.text).join(' · '))),
+      h('a', { class: 'first-run-link', href: '#/brain' }, 'See your brain'));
+  }
+  return h('section', { class: 'first-run', 'aria-label': `${a.name}: getting started` },
+    h('div', { class: 'first-run-head' }, mark(a.kind, a.name, 'md'),
+      h('div', {}, h('p', { class: 'first-run-name' }, a.name), h('p', { class: 'muted first-run-sub' }, 'Just connected'))),
+    h('ol', { class: 'first-run-steps' }, steps.map((x) => h('li', { class: x.done ? 'is-done' : 'is-waiting' },
+      x.done ? h('span', { class: 'first-run-tick', 'aria-hidden': 'true' }, icon('check', 14)) : h('span', { class: 'spinner', 'aria-hidden': 'true' }),
+      h('span', {}, x.text, x.done && x.when ? h('span', { class: 'muted' }, ` · ${ago(x.when)}`) : null)))),
+    saves.length
+      ? h('ul', { class: 'first-run-saves', 'aria-label': `What ${a.name} saved` }, saves.map((f) => h('li', {}, mark(a.kind, a.name, 'xs'),
+        h('span', { class: 'first-run-text' }, f.text), f.status === 'held' ? h('span', { class: 'chip chip-sm chip-wait' }, 'Needs a look') : null)))
+      : h('div', { class: 'first-run-ask' },
+        h('span', {}, 'Ask it: ', h('q', {}, FIRST_SAVE_ASK), ' It should show up here.'),
+        copyButton(FIRST_SAVE_ASK, 'Copy', 'btn btn-copy')));
 }
 
 /**
