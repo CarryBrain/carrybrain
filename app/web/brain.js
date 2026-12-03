@@ -512,13 +512,27 @@ function portraitCard(portrait, agentsRes, reload) {
           h('button', { type: 'button', class: 'link-btn portrait-write', onclick: edit }, 'Write it yourself')));
       return;
     }
-    card.replaceChildren(marks(),
-      h('h2', { class: 'sr-only', id: 'portrait-title' }, 'Your portrait'),
-      h('p', { class: 'portrait-text' }, portrait.text),
+    // Round 18, pick A: a slim strip. "About you", two lines and More, who wrote it and Edit on the right.
+    card.className = 'portrait portrait-slim';
+    const text = h('p', { class: 'portrait-text', id: 'portrait-text' }, portrait.text);
+    const more = h('button', {
+      type: 'button', class: 'link-btn portrait-more', 'aria-expanded': 'false', 'aria-controls': 'portrait-text',
+      onclick: () => {
+        const open = card.classList.toggle('is-open');
+        more.setAttribute('aria-expanded', String(open));
+        more.textContent = open ? 'Less' : 'More';
+      },
+    }, 'More');
+    card.replaceChildren(
+      h('div', { class: 'portrait-body' },
+        h('h2', { class: 'portrait-kicker', id: 'portrait-title' }, 'About you'),
+        text, more),
       h('p', { class: 'portrait-meta' },
         h('span', { title: new Date(portrait.created_at).toLocaleString() }, portraitLine(portrait, ago)),
         h('span', { 'aria-hidden': 'true' }, ' · '),
         h('button', { type: 'button', class: 'link-btn portrait-edit', onclick: edit }, 'Edit')));
+    // More only when the text runs past two lines.
+    requestAnimationFrame(() => { more.hidden = !card.classList.contains('is-open') && text.scrollHeight <= text.clientHeight + 2; });
   };
   const edit = () => {
     const ta = h('textarea', { class: 'editor portrait-editor', rows: 4, maxlength: PORTRAIT_MAX, 'aria-label': 'Your portrait', placeholder: 'Thomas is a solo founder building CarryBrain. Likes calm, minimal design and short, plain answers.' });

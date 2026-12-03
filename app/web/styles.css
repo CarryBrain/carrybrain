@@ -1590,6 +1590,14 @@ body:has(.ho-foot) .toast-wrap { bottom: 96px; }
   color: var(--ink); max-width: 34em; text-wrap: pretty; overflow-wrap: anywhere;
 }
 .portrait-meta { margin-top: 18px; color: var(--muted); font-size: 15.5px; }
+/* Round 18, pick A: the slim strip */
+.portrait.portrait-slim { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 28px; padding: 16px 22px; border-radius: var(--r-md); }
+.portrait-slim .portrait-body { min-width: 0; }
+.portrait-kicker { margin: 0 0 4px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.portrait-slim .portrait-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0; font-family: inherit; font-weight: 400; font-size: 16px; line-height: 1.5; letter-spacing: 0; max-width: none; }
+.portrait-slim.is-open .portrait-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.portrait-more { margin-top: 2px; color: var(--orange); font-size: 14.5px; }
+.portrait-slim .portrait-meta { margin: 0; padding-left: 24px; border-left: 1px solid var(--line-strong); font-size: 14px; white-space: nowrap; align-self: stretch; display: flex; align-items: center; }
 .portrait-edit { color: var(--orange); text-decoration-color: rgba(255, 122, 47, .5); }
 .portrait-title { font-family: var(--font-display); font-weight: 700; font-size: 26px; letter-spacing: -0.02em; }
 .portrait-empty { margin-top: 6px; color: #CFCFCF; font-size: 18px; max-width: 36em; }
@@ -1783,6 +1791,9 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
   .portrait-marks .mark { width: 32px; height: 32px; }
   .portrait-share { font-size: 14px; }
   .portrait-text { font-size: 18px; line-height: 1.45; }
+  .portrait.portrait-slim { grid-template-columns: 1fr; padding: 14px 16px; }
+  .portrait-slim .portrait-text { font-size: 15px; }
+  .portrait-slim .portrait-meta { padding: 0; border: 0; white-space: normal; }
   .portrait-meta { margin-top: 14px; font-size: 14px; }
   .portrait-empty { font-size: 16px; }
   /* Tiles scroll sideways inside the page's gutter (never the page) */
