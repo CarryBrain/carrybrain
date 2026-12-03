@@ -1645,6 +1645,7 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
 .budget { display: flex; align-items: center; gap: 14px; margin: 0 0 8px; }
 .budget-bar { flex: 1; height: 4px; border-radius: 4px; background: #262626; overflow: hidden; }
 .budget-fill { display: block; height: 100%; width: calc(var(--fill, 0) * 100%); border-radius: 4px; background: var(--orange); }
+.budget.is-full .budget-fill { background: #4A4A4A; }
 .budget-text { flex: none; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 
 /* The document (pick C) */

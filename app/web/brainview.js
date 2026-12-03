@@ -97,7 +97,13 @@ export function budgetLine(doc) {
   const used = Math.max(0, Number(doc?.tokens ?? 0));
   const budget = Math.max(1, Number(doc?.budget_tokens ?? 1500));
   const fmt = (n) => n.toLocaleString('en');
-  return { text: `${fmt(Math.min(used, budget))} of ${fmt(budget)} tokens used`, fill: Math.min(1, used / budget) };
+  const left = Math.max(0, Number(doc?.total ?? 0) - Number(doc?.included ?? 0));
+  // Full is normal for a brain in use: say what that means, calmly (grey bar), instead of an orange 100%.
+  if (left > 0 || used >= budget * 0.95) {
+    const more = left > 0 ? `, ${fmt(left)} more ${left === 1 ? 'fact' : 'facts'} by search` : '';
+    return { text: `Brief full · the most used facts are in${more}`, fill: 1, full: true };
+  }
+  return { text: `${fmt(used)} of ${fmt(budget)} tokens used`, fill: used / budget, full: false };
 }
 
 /** A bubble's radius (abstract units): the square root of its count, so area tracks the number of facts. */
