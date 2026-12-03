@@ -37,7 +37,7 @@ describe('the brief', () => {
     expect(text).toContain('Thomas lives in Costa Rica');
     expect(text).toContain('Reach $10k MRR');
     expect(text.indexOf('## about me')).toBeLessThan(text.indexOf('## projects'));
-    expect(text).toMatch(/more facts did not fit: projects \d+\. Use search/);
+    expect(text).toMatch(/## More in CarryBrain \(pick what your task needs\)\n- projects: \d+ more \(e\.g\. "Project /);
   });
 });
 

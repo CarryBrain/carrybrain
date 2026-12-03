@@ -44,10 +44,10 @@ describe('the document', () => {
     expect(documentSections({}).sections.map((s: any) => s.key)).toEqual(['focus']);
   });
   it('the budget line uses the real numbers and caps the bar', () => {
-    expect(budgetLine({ tokens: 1180, budget_tokens: 1500, included: 40, total: 40 })).toEqual({ text: '1,180 of 1,500 tokens used', fill: 1180 / 1500, full: false });
-    expect(budgetLine({ tokens: 1600, budget_tokens: 1500 }).fill).toBe(1);
-    expect(budgetLine({ tokens: 1500, budget_tokens: 1500, included: 60, total: 180 })).toEqual({ text: 'Brief full · the most used facts are in, 120 more facts by search', fill: 1, full: true });
-    expect(budgetLine({ tokens: 900, budget_tokens: 1500, included: 59, total: 60 }).text).toBe('Brief full · the most used facts are in, 1 more fact by search');
+    expect(budgetLine({ total: 40, included: 40 })).toEqual({ text: '40 facts, all in every brief' });
+    expect(budgetLine({ total: 312, included: 48 })).toEqual({ text: '312 facts · 48 in every brief, agents look up the rest' });
+    expect(budgetLine({ total: 1, included: 1 }).text).toBe('1 fact, all in every brief');
+    expect(budgetLine({ total: 0 }).text).toBe('');
   });
 });
 

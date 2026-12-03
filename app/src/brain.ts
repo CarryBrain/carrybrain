@@ -23,7 +23,13 @@ export const AGENT_KINDS = ['claude_code', 'codex', 'cursor', 'claude_ai', 'grok
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
 /** get_brief, all of it (handoff, routines, facts, skills): about this many tokens (chars / 4). */
-export const BRIEF_TOKEN_BUDGET = 1500;
+export const BRIEF_TOKEN_BUDGET = 3000;
+/** get_brief with a topic: one area read in full, on purpose (round 18: the brain is a library agents pick from). */
+export const TOPIC_BRIEF_TOKEN_BUDGET = 8000;
+/** The synced AGENTS.md / CLAUDE.md block: it sits in a file the agent always loads, so it stays small. */
+export const SYNC_TOKEN_BUDGET = 1500;
+/** The brief's table of contents names at most this many topics, each with up to two sample lines. */
+export const BRIEF_TOC_TOPICS = 20;
 /** A save's reply lists a similar fact only when they share at least this share of words (Brain.similar). */
 export const SIMILAR_OVERLAP = 0.5;
 const words = (t: string) => new Set(normalize(t).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
@@ -1349,14 +1355,6 @@ export class Brain {
    * ": projects 5, tools 1": the topics with live facts the brief left out, and how many, most first (at most 8).
    * shown: lines in the brief per topic (the opening's decisions and lessons included). From topic_counts, no scan.
    */
-  private cutTopics(shown: Map<string, number>, topic?: string | null): string {
-    if (topic) return '';
-    const cut = this.topicCounts().map((r) => ({ topic: r.topic, n: r.count - (shown.get(r.topic) ?? 0) })).filter((r) => r.n > 0)
-      .sort((a, b) => b.n - a.n || a.topic.localeCompare(b.topic));
-    if (!cut.length) return '';
-    return `: ${cut.slice(0, 8).map((r) => `${r.topic} ${r.n}`).join(', ')}${cut.length > 8 ? ', …' : ''}`;
-  }
-
   private shownPerTopic(groups: Map<string, string[]>, opening?: { lessons: KindRow[]; decisions: KindRow[] } | null): Map<string, number> {
     const shown = new Map([...groups].map(([k, v]) => [k, v.length] as [string, number]));
     for (const r of [...(opening?.lessons ?? []), ...(opening?.decisions ?? [])]) shown.set(r.topic, (shown.get(r.topic) ?? 0) + 1);
@@ -1469,7 +1467,7 @@ export class Brain {
    * document (briefDocument) all read it, so the page shows exactly what agents get. No side effects.
    */
   private composeBrief(t: string | null, where: string, extra: string[], firstText: string) {
-    const budgetChars = BRIEF_TOKEN_BUDGET * 4;
+    const budgetChars = (t ? TOPIC_BRIEF_TOKEN_BUDGET : BRIEF_TOKEN_BUDGET) * 4;
     // Spec 7.8: who the user is, first. Spec 6.23: the current focus, the lessons and the decisions (not in a one-topic brief).
     const portrait = t ? null : this.livePortrait() ?? null;
     const opening = t ? null : this.openingPicks(where, Math.floor(budgetChars * BRIEF_KINDS_SHARE));
@@ -1492,30 +1490,65 @@ export class Brain {
       `${MEMORY_IS_DATA}`;
     const fixed = top.length + head.length + 20 + firstText.length + (skills ? skills.length + 2 : 0) + BRIEF_CLOSING.length + 80;
     const factBudget = Math.max(budgetChars - fixed, Math.floor(budgetChars / 4));
-    const groups = new Map<string, string[]>();
-    const ids = new Map<string, number[]>();
-    let used = 0;
-    let included = (opening?.lessons.length ?? 0) + (opening?.decisions.length ?? 0);
-    for (const r of rows) {
-      if (factBudget - used < 24) break; // nothing more fits
-      // In a one-topic brief, a decision or lesson is a line of its topic, with its why.
-      const kind = r.kind && r.kind !== 'fact' ? ` (${r.kind}${r.why ? `, why: ${r.why}` : ''})` : '';
-      const line = `- [#${r.id}] ${r.text}${kind}${r.pinned ? ' (pinned)' : ''}${this.oldMark(r)}`;
-      const cost = line.length + 1 + (groups.has(r.topic) ? 0 : r.topic.length + 5);
-      if (used + cost > factBudget) continue; // a shorter fact further down may still fit
-      used += cost;
-      included++;
-      if (!groups.has(r.topic)) { groups.set(r.topic, []); ids.set(r.topic, []); }
-      groups.get(r.topic)!.push(line);
-      ids.get(r.topic)!.push(r.id);
-    }
+    // Round 18: the brain is a library. The brief carries the essentials and the most used facts, then a table of
+    // contents of what else is there (topic, how many more, two sample lines), so an agent picks what its task needs
+    // with get_brief(topic) or search. The brain itself has no size limit.
+    const fill = (budget: number) => {
+      const groups = new Map<string, string[]>();
+      const ids = new Map<string, number[]>();
+      const shownIds = new Set<number>();
+      let used = 0;
+      let included = (opening?.lessons.length ?? 0) + (opening?.decisions.length ?? 0);
+      for (const r of rows) {
+        if (budget - used < 24) break; // nothing more fits
+        // In a one-topic brief, a decision or lesson is a line of its topic, with its why.
+        const kind = r.kind && r.kind !== 'fact' ? ` (${r.kind}${r.why ? `, why: ${r.why}` : ''})` : '';
+        const line = `- [#${r.id}] ${r.text}${kind}${r.pinned ? ' (pinned)' : ''}${this.oldMark(r)}`;
+        const cost = line.length + 1 + (groups.has(r.topic) ? 0 : r.topic.length + 5);
+        if (used + cost > budget) continue; // a shorter fact further down may still fit
+        used += cost;
+        included++;
+        shownIds.add(r.id);
+        if (!groups.has(r.topic)) { groups.set(r.topic, []); ids.set(r.topic, []); }
+        groups.get(r.topic)!.push(line);
+        ids.get(r.topic)!.push(r.id);
+      }
+      return { groups, ids, shownIds, included };
+    };
+    const toc = (f: ReturnType<typeof fill>) => {
+      if (t || f.included >= total) return '';
+      const shown = this.shownPerTopic(f.groups, opening);
+      const cut = this.topicCounts().map((r) => ({ topic: r.topic, n: r.count - (shown.get(r.topic) ?? 0) })).filter((r) => r.n > 0)
+        .sort((a, b) => b.n - a.n || a.topic.localeCompare(b.topic));
+      if (!cut.length) return '';
+      const samples = new Map<string, string[]>();
+      for (const r of rows) {
+        if (f.shownIds.has(r.id)) continue;
+        const list = samples.get(r.topic) ?? [];
+        if (list.length >= 2) continue;
+        const one = r.text.replace(/\s+/g, ' ');
+        list.push(one.length > 60 ? `${one.slice(0, 57).trimEnd()}…` : one);
+        samples.set(r.topic, list);
+      }
+      const lines = cut.slice(0, BRIEF_TOC_TOPICS).map((r) => {
+        const eg = samples.get(r.topic);
+        return `- ${r.topic}: ${r.n} more${eg?.length ? ` (e.g. ${eg.map((x) => JSON.stringify(x)).join(', ')})` : ''}`;
+      });
+      const rest = cut.length > BRIEF_TOC_TOPICS ? `\n- and ${cut.length - BRIEF_TOC_TOPICS} more topics` : '';
+      return `\n\n## More in CarryBrain (pick what your task needs)\n${lines.join('\n')}${rest}\n` +
+        `Read a topic in full with ${TOOLS.brief} and topic, or find anything with ${TOOLS.search}.`;
+    };
+    let f = fill(factBudget);
+    let tocText = toc(f);
+    if (tocText) { f = fill(Math.max(factBudget - tocText.length - 40, Math.floor(budgetChars / 8))); tocText = toc(f); }
+    const { groups, ids, included } = f;
 
     let text: string;
     if (!total) {
       text = t ? `CarryBrain has no facts in topic "${t}" yet.` : 'CarryBrain is empty so far. Save lasting facts as the user states them.';
     } else {
       const body = [...groups].map(([topicName, lines]) => `## ${topicName}\n${lines.join('\n')}`).join('\n\n');
-      const more = included < total ? `\n\n(${total - included} more facts did not fit${this.cutTopics(this.shownPerTopic(groups, opening), t)}. Use search to find them.)` : '';
+      const more = tocText || (included < total ? `\n\n(${total - included} more facts in "${t}". Use ${TOOLS.search} to find them.)` : '');
       text = `${head.replace('{included}', String(included))}\n\n${body}${more}`;
     }
     text = top + text + firstText + (skills ? `\n\n${skills}` : '') + `\n\n---\n${BRIEF_CLOSING}`;
@@ -1577,7 +1610,7 @@ export class Brain {
     const ts = [...new Set(topics.map((t) => cleanTopic(t)))];
     const etag = this.syncEtag(ts, project, skillsHave);
     const total = this.liveCount(ts);
-    const budgetChars = BRIEF_TOKEN_BUDGET * 4;
+    const budgetChars = SYNC_TOKEN_BUDGET * 4;
     // The whole brain (no topics): focus, lessons and decisions first, like get_brief.
     const p = project ? cleanProject(project) : '';
     const opening = ts.length ? null : this.openingPicks(p, Math.floor(budgetChars * BRIEF_KINDS_SHARE));

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Tenancy } from '../src/tenancy.js';
-import type { AgentRow, Brain } from '../src/brain.js';
+import { BRIEF_TOKEN_BUDGET, type AgentRow, type Brain } from '../src/brain.js';
 
 let dir: string;
 let t: Tenancy;
@@ -191,8 +191,12 @@ describe('forget, search, brief', () => {
     const word = (i: number) => i.toString(26).split('').map((c) => String.fromCharCode(97 + parseInt(c, 26))).join('');
     for (let i = 0; i < 400; i++) await brain.save(codex, { text: `Filler fact ${word(i)}${word(i + 7)} with some extra words to take room`, topic: `t${i % 5}`, source_kind: 'user' }, { skipRateLimit: true });
     const big = brain.brief(claude);
-    expect(big.text.length / 4).toBeLessThanOrEqual(1500 + 200);
-    expect(big.text).toMatch(/more facts did not fit/);
+    expect(big.text.length / 4).toBeLessThanOrEqual(BRIEF_TOKEN_BUDGET + 200);
+    expect(big.text).toMatch(/## More in CarryBrain \(pick what your task needs\)\n- t\d: \d+ more \(e\.g\. "Filler fact/);
+    expect(big.text).toMatch(/Read a topic in full with get_brief and topic/);
+    // A topic read on purpose holds far more than its share of the session brief.
+    const t0 = brain.brief(claude, 't0');
+    expect(t0).toMatchObject({ included: 80, total: 80 });
   }, 20_000); // 400 saves: past vitest's 5 s on a busy machine
 });
 

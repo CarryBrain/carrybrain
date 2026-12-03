@@ -92,18 +92,18 @@ export function documentSections(doc) {
   return { sections: out, notIn };
 }
 
-/** "1,180 of 1,500 tokens used" and the bar's fill (0..1). */
+/**
+ * The brief's line on the Brain page (round 18: the brain is a library, agents pick what they need).
+ * "312 facts · 48 in every brief, agents look up the rest" or "40 facts, all in every brief".
+ */
 export function budgetLine(doc) {
-  const used = Math.max(0, Number(doc?.tokens ?? 0));
-  const budget = Math.max(1, Number(doc?.budget_tokens ?? 1500));
+  const total = Math.max(0, Number(doc?.total ?? 0));
+  const included = Math.min(total, Math.max(0, Number(doc?.included ?? 0)));
   const fmt = (n) => n.toLocaleString('en');
-  const left = Math.max(0, Number(doc?.total ?? 0) - Number(doc?.included ?? 0));
-  // Full is normal for a brain in use: say what that means, calmly (grey bar), instead of an orange 100%.
-  if (left > 0 || used >= budget * 0.95) {
-    const more = left > 0 ? `, ${fmt(left)} more ${left === 1 ? 'fact' : 'facts'} by search` : '';
-    return { text: `Brief full · the most used facts are in${more}`, fill: 1, full: true };
-  }
-  return { text: `${fmt(used)} of ${fmt(budget)} tokens used`, fill: used / budget, full: false };
+  const facts = `${fmt(total)} ${total === 1 ? 'fact' : 'facts'}`;
+  if (!total) return { text: '' };
+  if (included >= total) return { text: `${facts}, all in every brief` };
+  return { text: `${facts} · ${fmt(included)} in every brief, agents look up the rest` };
 }
 
 /** A bubble's radius (abstract units): the square root of its count, so area tracks the number of facts. */

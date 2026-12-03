@@ -1650,10 +1650,7 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
 .brain-r16 .live-slot:not(:empty) { margin-top: 6px; }
 
 /* The brief's size */
-.budget { display: flex; align-items: center; gap: 14px; margin: 0 0 8px; }
-.budget-bar { flex: 1; height: 4px; border-radius: 4px; background: #262626; overflow: hidden; }
-.budget-fill { display: block; height: 100%; width: calc(var(--fill, 0) * 100%); border-radius: 4px; background: var(--orange); }
-.budget.is-full .budget-fill { background: #4A4A4A; }
+.budget { margin: 0 0 8px; }
 .budget-text { flex: none; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 
 /* The document (pick C) */
@@ -1806,7 +1803,6 @@ button.tile { font: inherit; font-size: 16px; font-weight: 500; }
   .brain-tools .view-toggle-slot { flex: 1 1 100%; }
   .brain-tools .segmented { display: flex; width: 100%; }
   .brain-tools .seg { flex: 1; justify-content: center; }
-  .budget { gap: 10px; }
   .doc-line { grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 8px 2px; }
   /* A tap on the text opens the fact (Edit, Pin, Remove); the pencil and pin show for the keyboard only */
   .doc-line { position: relative; }

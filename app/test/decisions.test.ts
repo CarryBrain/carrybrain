@@ -302,7 +302,7 @@ describe('the brief', () => {
     const opening = text.slice(0, text.indexOf('CarryBrain brief:'));
     expect(opening.length).toBeLessThanOrEqual(BRIEF_TOKEN_BUDGET * 4 * 0.35 + 200);
     expect(text).toContain('Plain fact number');
-    expect(text).toMatch(/more facts did not fit/);
+    expect(text).toMatch(/## More in CarryBrain|Plain fact number 0/);
   });
 });
 

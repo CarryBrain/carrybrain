@@ -590,15 +590,11 @@ function viewToggle(view, setView) {
 
 // ---------------------------------------------------------------- the document (round 16, pick C)
 
-/** "1,180 of 1,500 tokens used" and a thin bar: the brief's real size (GET /api/brain/document). */
+/** "312 facts · 48 in every brief, agents look up the rest": one quiet line under the heading (round 18). */
 function paintBudget(slot, doc) {
-  if (!doc) { slot.replaceChildren(); return; }
-  const b = budgetLine(doc);
-  const bar = h('span', { class: 'budget-fill' });
-  bar.style.setProperty('--fill', String(b.fill));
-  slot.replaceChildren(h('div', { class: `budget${b.full ? ' is-full' : ''}`, title: `${Math.min(doc.tokens, doc.budget_tokens).toLocaleString('en')} of ${doc.budget_tokens.toLocaleString('en')} tokens, what every agent reads at the start of a session` },
-    h('div', { class: 'budget-bar', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(doc.budget_tokens), 'aria-valuenow': String(Math.min(doc.tokens, doc.budget_tokens)), 'aria-label': 'Brief size' }, bar),
-    h('p', { class: 'budget-text' }, b.text)));
+  const b = doc ? budgetLine(doc) : null;
+  if (!b?.text) { slot.replaceChildren(); return; }
+  slot.replaceChildren(h('p', { class: 'budget budget-text', title: `About ${Math.round(doc.tokens).toLocaleString('en')} tokens: what every agent reads at the start of a session` }, b.text));
 }
 
 /**
